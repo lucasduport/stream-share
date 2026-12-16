@@ -40,7 +40,7 @@ func (sm *SessionManager) GenerateTemporaryLink(username, streamID, title, rawUR
 
 	var token string
 	for attempt := 0; attempt < 5; attempt++ {
-		t, err := utils.GenerateShortToken(8)
+		t, err := utils.GenerateToken()
 		if err != nil {
 			return "", fmt.Errorf("failed to generate token: %v", err)
 		}
@@ -79,8 +79,17 @@ func (sm *SessionManager) GenerateTemporaryLink(username, streamID, title, rawUR
 	return token, nil
 }
 
-// GetTemporaryLink retrieves a temporary link by token
+// GetTemporaryLink retrieves a temporary link by token. Legacy eight-character
+// tokens (the pre-128-bit format) are rejected outright with the same
+// not-found/expired error as unknown links, before memory or the database is
+// consulted: old short links stop resolving immediately, even while their rows
+// are still stored, and those rows age out through the normal expired-link
+// cleanup. New 22-character base64url tokens never match the legacy shape, and
+// live-share tokens live in a separate store, so both are unaffected.
 func (sm *SessionManager) GetTemporaryLink(token string) (*types.TemporaryLink, error) {
+	if utils.IsLegacyShortToken(token) {
+		return nil, fmt.Errorf("temporary link not found or expired")
+	}
 	// First check in memory
 	sm.tempLinkLock.RLock()
 	tempLink, exists := sm.tempLinks[token]
