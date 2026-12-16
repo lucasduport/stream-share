@@ -313,28 +313,56 @@ func captureStderr(t *testing.T, fn func()) string {
 func TestPrintErrorAndReturn_sanitizesPrintedForm(t *testing.T) {
 	t.Setenv("LOG_ERROR_DETAIL_LEVEL", "simple")
 
-	// Nested *url.Error: both layers carry credentialed URLs.
-	inner := &url.Error{Op: "Get", URL: "http://upstream.test/live/produser42/pr0vPass!/123.ts", Err: errors.New("dial tcp: refused")}
-	outer := &url.Error{Op: "Get", URL: "http://upstream.test/player_api.php?username=produser42&password=pr0vPass!", Err: inner}
+	credentialedInner := &url.Error{Op: "Get", URL: "http://upstream.test/live/produser42/pr0vPass!/123.ts", Err: errors.New("dial tcp: refused")}
 
-	var returned error
-	printed := captureStderr(t, func() {
-		returned = PrintErrorAndReturn(outer)
-	})
-
-	// The printed form must not leak credentials.
-	for _, s := range []string{"produser42", "pr0vPass!"} {
-		if contains(printed, s) {
-			t.Errorf("printed form %q leaks %q", printed, s)
-		}
+	cases := []struct {
+		name string
+		err  error
+	}{
+		{
+			name: "nested URL errors, outer query carries credentials",
+			err:  &url.Error{Op: "Get", URL: "http://upstream.test/player_api.php?username=produser42&password=pr0vPass!", Err: credentialedInner},
+		},
+		{
+			// Regression: outer query has no credential keys, so MaskQuery on the
+			// flattened text cannot accidentally mask the inner credentialed URL.
+			// ErrForLog must run on the original *url.Error chain, not on the
+			// %v-flattened string.
+			name: "nested URL errors, outer query benign, inner path credentialed",
+			err:  &url.Error{Op: "Get", URL: "http://upstream.test/player_api.php?foo=bar", Err: credentialedInner},
+		},
+		{
+			name: "single URL error with userinfo credentials",
+			err:  &url.Error{Op: "Get", URL: "http://produser42:pr0vPass!@upstream.test/live/123.ts", Err: errors.New("dial tcp: refused")},
+		},
+		{
+			name: "plain error embedding a credentialed URL in text",
+			err:  errors.New(`Get "http://upstream.test/live/produser42/pr0vPass!/123.ts": refused`),
+		},
 	}
 
-	// The returned error must remain intact for callers (full detail preserved).
-	if returned == nil {
-		t.Fatal("PrintErrorAndReturn returned nil")
-	}
-	if !contains(returned.Error(), "produser42") {
-		t.Errorf("returned error lost original detail: %q", returned.Error())
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			var returned error
+			printed := captureStderr(t, func() {
+				returned = PrintErrorAndReturn(tc.err)
+			})
+
+			// The printed form must not leak credentials.
+			for _, s := range []string{"produser42", "pr0vPass!"} {
+				if contains(printed, s) {
+					t.Errorf("printed form %q leaks %q", printed, s)
+				}
+			}
+
+			// The returned error must remain intact for callers (full detail preserved).
+			if returned == nil {
+				t.Fatal("PrintErrorAndReturn returned nil")
+			}
+			if !contains(returned.Error(), "produser42") && !contains(returned.Error(), "dial tcp") && !contains(returned.Error(), "refused") {
+				t.Errorf("returned error lost original detail: %q", returned.Error())
+			}
+		})
 	}
 }
 

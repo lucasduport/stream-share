@@ -119,9 +119,10 @@ Stack Trace:
 
 // PrintErrorAndReturn prints a credential-sanitized rendering of the error to
 // stderr (if detail level is not None) and returns the full-detail wrapped error
-// unchanged for callers. The printed form passes through ErrForLog so nested
-// *url.Error values (which embed provider usernames/passwords in their URLs)
-// cannot leak credentials to the console log.
+// unchanged for callers. The printed form runs ErrForLog on the ORIGINAL error
+// chain — before formatError flattens it with %v — so nested *url.Error layers
+// are unwrapped to their reason (dropping credentialed URLs) rather than relying
+// on MaskURL over arbitrary multi-URL text, which is not safe.
 func PrintErrorAndReturn(err error) error {
 	if err == nil {
 		return nil
@@ -129,10 +130,10 @@ func PrintErrorAndReturn(err error) error {
 
 	wrappedErr := formatError(err)
 
-	// Only print to console if detail level is not None. Print the sanitized
-	// form; the returned error keeps full detail for programmatic callers.
+	// Only print to console if detail level is not None. Sanitize the original
+	// chain first, then format for display; the returned error keeps full detail.
 	if getErrorDetailLevel() != ErrorDetailNone {
-		fmt.Fprintln(os.Stderr, ErrForLog(wrappedErr))
+		fmt.Fprintln(os.Stderr, formatError(errors.New(ErrForLog(err))))
 	}
 
 	return wrappedErr
