@@ -359,8 +359,8 @@ func TestPrintErrorAndReturn_sanitizesPrintedForm(t *testing.T) {
 			if returned == nil {
 				t.Fatal("PrintErrorAndReturn returned nil")
 			}
-			if !contains(returned.Error(), "produser42") && !contains(returned.Error(), "dial tcp") && !contains(returned.Error(), "refused") {
-				t.Errorf("returned error lost original detail: %q", returned.Error())
+			if !contains(returned.Error(), tc.err.Error()) {
+				t.Errorf("returned error lost original detail: %q; original %q", returned.Error(), tc.err.Error())
 			}
 		})
 	}
