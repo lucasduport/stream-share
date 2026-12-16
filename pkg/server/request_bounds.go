@@ -19,6 +19,7 @@
 package server
 
 import (
+	"bytes"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -29,6 +30,7 @@ import (
 	"strings"
 
 	"github.com/gin-gonic/gin"
+	"github.com/lucasduport/stream-share/pkg/types"
 )
 
 // Request parsing bounds: viewer credentials and player_api actions are short,
@@ -37,6 +39,7 @@ const (
 	maxFormBodyBytes = 8 << 10 // viewer bodies (URL-encoded or JSON)
 	maxQueryBytes    = 8 << 10 // raw query string
 	maxRequestParams = 32      // per query string, and separately per form body
+	maxJSONBodyBytes = 1 << 20 // internal API JSON bodies (1 MiB)
 )
 
 // playerAPIFormKey is the gin context key under which appAuthenticate stores the
@@ -47,13 +50,18 @@ const playerAPIFormKey = "stream-share/player-api-form"
 var errTooLarge = errors.New("request too large")
 var errTooManyParams = errors.New("too many request parameters")
 
+// parseErrorStatus maps a body/parse error to its HTTP status: 413 for
+// oversized inputs, 400 for the rest.
+func parseErrorStatus(err error) int {
+	if errors.Is(err, errTooLarge) {
+		return http.StatusRequestEntityTooLarge
+	}
+	return http.StatusBadRequest
+}
+
 // abortParseError aborts with 413 for oversized inputs, 400 for the rest.
 func abortParseError(ctx *gin.Context, err error) {
-	status := http.StatusBadRequest
-	if errors.Is(err, errTooLarge) {
-		status = http.StatusRequestEntityTooLarge
-	}
-	_ = ctx.AbortWithError(status, err)
+	_ = ctx.AbortWithError(parseErrorStatus(err), err)
 }
 
 // readBoundedBody reads r's body, refusing it up front when Content-Length
@@ -196,4 +204,32 @@ func playerAPIBody(ctx *gin.Context) (url.Values, bool) {
 		return nil, false
 	}
 	return q, true
+}
+
+// boundedJSONBody caps internal API request bodies at maxJSONBodyBytes before
+// any handler reads them, whatever the Content-Type: ShouldBindJSON reads the
+// body regardless of it. It must run after apiKeyAuth, so unauthenticated
+// callers are rejected before anything is buffered. Accepted bodies are
+// buffered and restored on the request so ShouldBindJSON reads them unchanged;
+// oversized bodies get 413 and unreadable ones 400, both in the API response
+// shape, and the handler never runs.
+func boundedJSONBody() gin.HandlerFunc {
+	return func(ctx *gin.Context) {
+		r := ctx.Request
+		if r.Body == nil || r.Body == http.NoBody {
+			ctx.Next()
+			return
+		}
+		body, err := readBoundedBody(r, maxJSONBodyBytes)
+		if err != nil {
+			ctx.AbortWithStatusJSON(parseErrorStatus(err), types.APIResponse{
+				Success: false,
+				Error:   "Invalid request: " + err.Error(),
+			})
+			return
+		}
+		r.Body = io.NopCloser(bytes.NewReader(body))
+		r.ContentLength = int64(len(body))
+		ctx.Next()
+	}
 }
