@@ -268,7 +268,7 @@ func (c *Client) ActionContext(ctx context.Context, cfg *config.ProxyConfig, act
 	}
 
 	if resp == nil || resp.StatusCode != http.StatusOK || len(b) == 0 {
-		utils.DebugLog("Request failed, last error: %v", lastErr)
+		utils.DebugLog("Request failed, last error: %s", utils.ErrForLog(lastErr))
 		return fallbackForAction(action), http.StatusBadGateway, contentType, lastErr
 	}
 

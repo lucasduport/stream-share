@@ -149,7 +149,7 @@ It supports:
 			// Reverse proxy / public URL
 			ReverseProxyEnabled: viper.GetBool("reverse-proxy-enabled"),
 			PublicBaseURL:       viper.GetString("public-base-url"),
-			CorsAllowedOrigins:  splitList(viper.GetString("cors-allowed-origins")),
+			CorsAllowedOrigins:  viper.GetString("cors-allowed-origins"),
 
 			// VOD caching
 			VODCacheEnabled:    viper.GetBool("vod-cache-enabled"),
@@ -223,18 +223,6 @@ func filterPatterns(prefix string) filter.Patterns {
 		NameExclude:  viper.GetString(prefix + "-name-exclude-regex"),
 		Any:          viper.GetString(prefix + "-any-regex"),
 	}
-}
-
-// splitList parses a comma-separated flag/env value into trimmed, non-empty
-// entries.
-func splitList(s string) []string {
-	var out []string
-	for _, p := range strings.Split(s, ",") {
-		if p = strings.TrimSpace(p); p != "" {
-			out = append(out, p)
-		}
-	}
-	return out
 }
 
 // Execute adds all child commands to the root command and sets flags appropriately

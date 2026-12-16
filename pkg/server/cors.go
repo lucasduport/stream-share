@@ -27,14 +27,12 @@ import (
 )
 
 // corsMiddleware enforces a fail-closed cross-origin policy, replacing
-// cors.Default() which allowed every origin. Browser cross-origin access is
-// denied unless the operator allowlisted the exact origin via
-// CORS_ALLOWED_ORIGINS (an external browser dashboard must set its own exact
-// origin there). Requests without an Origin header — IPTV players,
-// server-to-server calls — and same-host origins pass through untouched.
+// cors.Default() (allow-all): cross-origin browser access is denied unless
+// the exact origin is allowlisted via CORS_ALLOWED_ORIGINS. Requests without
+// an Origin header (IPTV players) and same-host origins pass through.
 func (c *Config) corsMiddleware() gin.HandlerFunc {
 	allowed := map[string]bool{}
-	for _, o := range c.CorsAllowedOrigins {
+	for _, o := range strings.Split(c.CorsAllowedOrigins, ",") {
 		o = strings.TrimRight(strings.TrimSpace(o), "/")
 		if o == "" {
 			continue
@@ -47,9 +45,8 @@ func (c *Config) corsMiddleware() gin.HandlerFunc {
 		allowed[o] = true
 	}
 	cfg := cors.DefaultConfig()
-	// AllowOriginFunc rather than AllowOrigins: gin-contrib/cors panics on an
-	// empty AllowOrigins ("all origins disabled"), while a func keeps the
-	// middleware valid and denies every origin when the allowlist is empty.
+	// AllowOriginFunc, not AllowOrigins: gin-contrib/cors panics on an empty
+	// AllowOrigins, while a func stays valid and denies all when empty.
 	cfg.AllowOriginFunc = func(origin string) bool { return allowed[origin] }
 	return cors.New(cfg)
 }

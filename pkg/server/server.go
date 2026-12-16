@@ -786,8 +786,7 @@ func (c *Config) multiplexedStream(ctx *gin.Context, targetURL *url.URL) {
 		}
 	}
 
-	utils.DebugLog("Multiplexed stream request: user=%s, id=%s, type=%s, title=%s, upstream=%s",
-		utils.MaskString(username), streamID, streamType, streamTitle, c.redactRequestURI(targetURL, ""))
+	utils.DebugLog("Multiplexed stream request: user=%s, id=%s, type=%s, title=%s, upstream=%s", utils.MaskString(username), streamID, streamType, streamTitle, c.redactRequestURI(targetURL, ""))
 
 	// If VOD and cached locally, serve from disk to avoid upstream connection.
 	// Register a synthetic VOD view so /status and watch history reflect this

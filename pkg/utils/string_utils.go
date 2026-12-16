@@ -22,6 +22,7 @@ import (
 	"crypto/rand"
 	"fmt"
 	"net"
+	"net/url"
 	"strconv"
 	"strings"
 	"time"
@@ -39,49 +40,57 @@ func MaskString(s string) string {
 	}
 }
 
-// MaskURL masks sensitive parts of URLs for logging: the user/pass path
-// segments of stream URLs (http://host[/type]/user/pass/id), the username and
-// password query parameters of API URLs (get.php?username=...&password=...),
-// and any userinfo (http://user:pass@host/...).
+// MaskURL masks sensitive parts of URLs for logging: user/pass path segments
+// of stream URLs, query credentials (via MaskQuery) and userinfo.
 func MaskURL(urlStr string) string {
 	query := ""
 	if i := strings.IndexByte(urlStr, '?'); i >= 0 {
 		urlStr, query = urlStr[:i], urlStr[i+1:]
 	}
 	parts := strings.Split(urlStr, "/")
-	// Xtream stream URLs carry the username and password as the two path
-	// segments just before the stream id. Mask them both at the classic fixed
-	// positions and counted from the end, so a base-path prefix or a missing
-	// type segment cannot shift them out of the mask. Over-masking a segment
-	// of an unusual URL is safe; leaking a credential is not.
+	// Stream URLs carry the username and password as the two path segments
+	// just before the stream id; mask them at the classic fixed positions and
+	// counted from the end so base-path prefixes cannot shift them out of the
+	// mask (over-masking is safe; leaking is not).
 	mask := map[int]bool{}
 	if len(parts) >= 7 {
-		mask[4], mask[5] = true, true // Username, Password
+		mask[4], mask[5] = true, true
 	}
 	if len(parts) >= 6 {
-		mask[len(parts)-3], mask[len(parts)-2] = true, true // Username, Password
+		mask[len(parts)-3], mask[len(parts)-2] = true, true
 	}
 	for i := range mask {
 		parts[i] = MaskString(parts[i])
 	}
-	// Userinfo is masked wholesale: it has no legitimate logging value.
 	if len(parts) >= 3 && strings.HasSuffix(parts[0], ":") {
 		if at := strings.LastIndex(parts[2], "@"); at >= 0 {
-			parts[2] = "***@" + parts[2][at+1:]
+			parts[2] = "***@" + parts[2][at+1:] // userinfo has no logging value
 		}
 	}
 	out := strings.Join(parts, "/")
 	if query == "" {
 		return out
 	}
-	params := strings.Split(query, "&")
-	for i, kv := range params {
+	return out + "?" + MaskQuery(query)
+}
+
+// MaskQuery masks the username/password parameters of a raw query string.
+// Keys are decoded once (as net/url decodes them for authentication) before
+// comparing, so encoded spellings cannot bypass the mask; undecodable keys
+// fail closed.
+func MaskQuery(rawQuery string) string {
+	parts := strings.Split(rawQuery, "&")
+	for i, kv := range parts {
 		k, _, _ := strings.Cut(kv, "=")
-		if k == "username" || k == "password" {
-			params[i] = k + "=***"
+		d, err := url.QueryUnescape(k)
+		switch {
+		case err != nil:
+			parts[i] = "***"
+		case d == "username" || d == "password":
+			parts[i] = k + "=***"
 		}
 	}
-	return out + "?" + strings.Join(params, "&")
+	return strings.Join(parts, "&")
 }
 
 // NormalizeHostname sanitizes an operator-supplied hostname so it can be safely

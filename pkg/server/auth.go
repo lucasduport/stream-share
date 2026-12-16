@@ -192,7 +192,6 @@ func ldapAuthenticate(server, baseDN, bindDN, bindPassword, userAttr, groupAttr,
 
 	// Search for user DN
 	filter := fmt.Sprintf("(%s=%s)", userAttr, ldap.EscapeFilter(username))
-	// The filter embeds the username, so it is not logged.
 	utils.DebugLog("LDAP search: baseDN=%s", baseDN)
 	searchRequest := ldap.NewSearchRequest(
 		baseDN,

@@ -106,7 +106,7 @@ func (c *Config) stream(ctx *gin.Context, oriURL *url.URL) {
 	// Prepare the upstream request (bound to client context so it cancels if client disconnects)
 	req, err := http.NewRequestWithContext(ctx.Request.Context(), "GET", oriURL.String(), nil)
 	if err != nil {
-		utils.ErrorLog("Failed to create request: %v", err)
+		utils.ErrorLog("Failed to create request: %s", utils.ErrForLog(err))
 		_ = ctx.AbortWithError(http.StatusInternalServerError, utils.PrintErrorAndReturn(err))
 		return
 	}
@@ -134,8 +134,7 @@ func (c *Config) stream(ctx *gin.Context, oriURL *url.URL) {
 	// Execute the upstream request
 	resp, err := streamHTTPClient.Do(req)
 	if err != nil {
-		// err embeds the upstream URL, credentials included: mask it.
-		utils.DebugLog("-> Upstream request error: %s", utils.MaskURL(err.Error()))
+		utils.DebugLog("-> Upstream request error: %s", utils.ErrForLog(err))
 		_ = ctx.AbortWithError(http.StatusInternalServerError, utils.PrintErrorAndReturn(err))
 		return
 	}

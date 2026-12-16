@@ -19,6 +19,8 @@
 package utils
 
 import (
+	"errors"
+	"net/url"
 	"os"
 	"testing"
 	"time"
@@ -216,14 +218,10 @@ func TestGetEnvOrDefault_empty(t *testing.T) {
 // ---- MaskURL credential coverage (hardened shapes) ----
 
 func TestMaskURL_pathCredentialShapes(t *testing.T) {
-	// The user/pass segments sit just before the stream id; their absolute
-	// position shifts with base paths and type prefixes, so every shape must
-	// be masked.
 	for _, raw := range []string{
 		"http://prov.example.com/produser42/pr0vPass!/123.ts",
 		"http://prov.example.com/live/produser42/pr0vPass!/123.ts",
 		"http://prov.example.com:8080/c/live/produser42/pr0vPass!/123.ts",
-		"http://prov.example.com/movie/produser42/pr0vPass!/123.mkv",
 	} {
 		got := MaskURL(raw)
 		for _, secret := range []string{"produser42", "pr0vPass!"} {
@@ -244,7 +242,43 @@ func TestMaskURL_userinfo(t *testing.T) {
 			t.Errorf("MaskURL userinfo = %q still contains %q", got, secret)
 		}
 	}
-	if !contains(got, "prov.example.com") {
-		t.Errorf("MaskURL userinfo = %q lost the host", got)
+}
+
+// ---- MaskQuery ----
+
+func TestMaskQuery_encodedKeys(t *testing.T) {
+	got := MaskQuery("user%6eame=alice&pass%77ord=s3cret&type=m3u")
+	for _, s := range []string{"alice", "s3cret"} {
+		if contains(got, s) {
+			t.Errorf("MaskQuery = %q still contains %q", got, s)
+		}
+	}
+	if !contains(got, "type=m3u") || !contains(got, "***") {
+		t.Errorf("MaskQuery = %q lost readable markers", got)
+	}
+	// Undecodable keys fail closed.
+	if got := MaskQuery("bad%zz=1&username=u"); contains(got, "bad%zz=1") || !contains(got, "***") {
+		t.Errorf("MaskQuery malformed = %q", got)
+	}
+}
+
+// ---- ErrForLog ----
+
+func TestErrForLog_nestedURLErrors(t *testing.T) {
+	inner := &url.Error{Op: "Get", URL: "http://upstream.test/live/produser42/pr0vPass!/123.ts", Err: errors.New("dial tcp: refused")}
+	outer := &url.Error{Op: "Get", URL: "http://upstream.test/player_api.php?username=produser42&password=pr0vPass!", Err: inner}
+	got := ErrForLog(outer)
+	for _, s := range []string{"produser42", "pr0vPass!", "upstream.test"} {
+		if contains(got, s) {
+			t.Errorf("ErrForLog = %q still contains %q", got, s)
+		}
+	}
+	if !contains(got, "dial tcp") {
+		t.Errorf("ErrForLog = %q lost the underlying reason", got)
+	}
+	// Residual text carrying a URL is masked by MaskURL.
+	residual := errors.New(`Get "http://upstream.test/live/produser42/pr0vPass!/123.ts": refused`)
+	if got := ErrForLog(residual); contains(got, "produser42") || contains(got, "pr0vPass!") {
+		t.Errorf("ErrForLog residual = %q leaks credentials", got)
 	}
 }

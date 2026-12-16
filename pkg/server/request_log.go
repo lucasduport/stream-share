@@ -27,17 +27,13 @@ import (
 	"github.com/lucasduport/stream-share/pkg/utils"
 )
 
-// verboseRequestLogger is the debug-mode request logger. It replaces
-// gin.Logger(), which writes the raw request path: stream URLs carry
-// usernames and passwords as path segments and share/download links carry
-// bearer tokens, so every debug-mode request log leaked credentials. Like
-// quietRequestLogger it renders the URI through redactRequestURI; unlike it,
-// it logs every request rather than only failures.
+// verboseRequestLogger is the debug-mode request logger: like
+// quietRequestLogger it redacts the URI (gin.Logger() leaked raw paths), but
+// logs every request rather than only failures.
 func (c *Config) verboseRequestLogger() gin.HandlerFunc {
 	return func(ctx *gin.Context) {
 		start := time.Now()
 		ctx.Next()
-
 		utils.DebugLog("[HTTP] %d | %v | %s | %s %q",
 			ctx.Writer.Status(), time.Since(start), ctx.ClientIP(), ctx.Request.Method,
 			c.redactRequestURI(ctx.Request.URL, ctx.FullPath()))
@@ -45,17 +41,28 @@ func (c *Config) verboseRequestLogger() gin.HandlerFunc {
 }
 
 // redactRequestURI renders a URL for logging with every credential masked:
-// username/password query parameters, path segments the matched route declares
-// as :username, :password or :token (stream routes carry viewer credentials as
-// /live/<user>/<pass>/<id>; share/download links carry bearer tokens), and any
-// segment equal to the proxy's or provider's username or password. route is
-// the matched pattern (ctx.FullPath()); pass "" for upstream URLs — their
-// scheme and host are kept, but any userinfo (http://user:pass@host/) is masked.
+// query credentials (utils.MaskQuery), segments the route declares as
+// :username/:password/:token, and any segment matching the configured
+// credentials — whole, per "/" component (credentials may contain raw or
+// escaped separators), or unescaped. Over-masking beats leaking. route is
+// the matched pattern (ctx.FullPath()); "" keeps scheme/host, masks userinfo.
 func (c *Config) redactRequestURI(u *url.URL, route string) string {
 	secrets := map[string]bool{}
 	for _, s := range []string{c.User.String(), c.Password.String(), c.XtreamUser.String(), c.XtreamPassword.String()} {
-		if s != "" {
-			secrets[s] = true
+		if s == "" {
+			continue
+		}
+		forms := []string{s}
+		if d, err := url.PathUnescape(s); err == nil && d != s {
+			forms = append(forms, d)
+		}
+		for _, f := range forms {
+			secrets[f] = true
+			for _, part := range strings.Split(f, "/") {
+				if part != "" {
+					secrets[part] = true
+				}
+			}
 		}
 	}
 	segs := strings.Split(u.Path, "/")
@@ -67,27 +74,18 @@ func (c *Config) redactRequestURI(u *url.URL, route string) string {
 	}
 	out := strings.Join(segs, "/")
 	if u.Host != "" {
-		userinfo := ""
+		host := u.Host
 		if u.User != nil {
-			userinfo = "***@"
+			host = "***@" + host
 		}
 		scheme := u.Scheme
 		if scheme == "" {
 			scheme = "http"
 		}
-		out = scheme + "://" + userinfo + u.Host + out
+		out = scheme + "://" + host + out
 	}
 	if u.RawQuery == "" {
 		return out
 	}
-	// Mask the credential parameters in the raw query so the rest of the
-	// encoding — and the "***" markers — stays readable in logs.
-	parts := strings.Split(u.RawQuery, "&")
-	for i, kv := range parts {
-		k, _, _ := strings.Cut(kv, "=")
-		if k == "username" || k == "password" {
-			parts[i] = k + "=***"
-		}
-	}
-	return out + "?" + strings.Join(parts, "&")
+	return out + "?" + utils.MaskQuery(u.RawQuery)
 }

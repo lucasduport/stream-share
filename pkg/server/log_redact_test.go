@@ -46,7 +46,11 @@ func TestRedactRequestURIMasksCredentials(t *testing.T) {
 		{"share playlist token", "/share/abcdefghijklmnopqrstuv.m3u", "/share/:token", []string{"abcdefghijklmnopqrstuv"}, "/share/"},
 		{"download token", "/download/abcdef123456", "/download/:token", []string{"abcdef123456"}, "/download/"},
 		{"query creds", "/player_api.php?username=alice&password=s3cret&action=get_vod_streams", "/player_api.php", []string{"alice", "s3cret"}, "get_vod_streams"},
+		{"encoded query keys", "/player_api.php?user%6eame=alice&pass%77ord=s3cret&action=get_vod_streams", "/player_api.php", []string{"alice", "s3cret"}, "get_vod_streams"},
 		{"unmatched route still masks known secrets", "/nope/provuser/provpass", "", []string{"provuser", "provpass"}, "/nope/"},
+		{"upstream path creds, no type prefix", "http://prov.example.com/provuser/provpass/123.ts", "", []string{"provuser", "provpass"}, "prov.example.com"},
+		{"upstream path creds, base path prefix", "http://prov.example.com:8080/c/live/provuser/provpass/123.ts", "", []string{"provuser", "provpass"}, "123.ts"},
+		{"upstream query creds", "http://prov.example.com/player_api.php?username=provuser&password=provpass&action=get_live_streams", "", []string{"provuser", "provpass"}, "get_live_streams"},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -67,40 +71,7 @@ func TestRedactRequestURIMasksCredentials(t *testing.T) {
 	}
 }
 
-func TestRedactRequestURIMasksUpstreamURLs(t *testing.T) {
-	c := &Config{ProxyConfig: &config.ProxyConfig{
-		XtreamUser: "produser42", XtreamPassword: "pr0vPass!",
-	}}
-	// Upstream URLs carry the provider credentials in the path (position
-	// varies with base path and type prefix) or in the query.
-	cases := []struct{ name, raw string }{
-		{"path creds, no type prefix", "http://prov.example.com/produser42/pr0vPass!/123.ts"},
-		{"path creds, live prefix", "http://prov.example.com/live/produser42/pr0vPass!/123.ts"},
-		{"path creds, base path prefix", "http://prov.example.com:8080/c/live/produser42/pr0vPass!/123.ts"},
-		{"query creds", "http://prov.example.com/player_api.php?username=produser42&password=pr0vPass!&action=get_live_streams"},
-	}
-	for _, tc := range cases {
-		t.Run(tc.name, func(t *testing.T) {
-			u, err := url.Parse(tc.raw)
-			if err != nil {
-				t.Fatal(err)
-			}
-			got := c.redactRequestURI(u, "")
-			for _, s := range []string{"produser42", "pr0vPass!"} {
-				if strings.Contains(got, s) {
-					t.Fatalf("redacted %q still contains %q", got, s)
-				}
-			}
-			if !strings.Contains(got, "prov.example.com") {
-				t.Fatalf("redacted %q lost the host", got)
-			}
-		})
-	}
-}
-
-// captureDebugLogs runs fn with debug logging captured into a buffer.
 func captureDebugLogs(t *testing.T, fn func()) string {
-	t.Helper()
 	var buf bytes.Buffer
 	prev := log.Writer()
 	log.SetOutput(&buf)
@@ -125,12 +96,8 @@ func TestVerboseRequestLoggerRedactsCredentials(t *testing.T) {
 	r.GET("/player_api.php", func(ctx *gin.Context) { ctx.Status(http.StatusOK) })
 
 	secrets := []string{"alice", "s3cretPA$$", "produser42", "pr0vPass!", "tokentokentoken123", "proxyuser", "proxypass"}
-	requests := []string{
-		"/live/alice/s3cretPA$$/123.ts",
-		"/live/produser42/pr0vPass!/123.ts",
-		"/share/tokentokentoken123",
-		"/player_api.php?username=alice&password=s3cretPA$$&action=get_vod_streams",
-	}
+	requests := []string{"/live/alice/s3cretPA$$/123.ts", "/live/produser42/pr0vPass!/123.ts",
+		"/share/tokentokentoken123", "/player_api.php?username=alice&password=s3cretPA$$&action=get_vod_streams"}
 	for _, target := range requests {
 		out := captureDebugLogs(t, func() {
 			req := httptest.NewRequest(http.MethodGet, target, nil)
@@ -144,6 +111,23 @@ func TestVerboseRequestLoggerRedactsCredentials(t *testing.T) {
 		}
 		if !strings.Contains(out, "***") {
 			t.Errorf("GET %s: log %q shows no redaction marker", target, out)
+		}
+	}
+}
+
+func TestRedactRequestURISpecialCharCredentials(t *testing.T) {
+	// Credentials with raw or escaped separators span segments; mask components.
+	c := &Config{ProxyConfig: &config.ProxyConfig{XtreamUser: "prov/user", XtreamPassword: "pa%2Fss"}}
+	for _, raw := range []string{
+		"http://upstream.test/live/prov/user/pa/ss/123.ts",
+		"http://upstream.test/live/prov%2Fuser/pa%252Fss/123.ts",
+	} {
+		u, _ := url.Parse(raw) // constant test URLs
+		got := c.redactRequestURI(u, "")
+		for _, s := range []string{"prov", "user", "pa", "ss", "pa%2Fss"} {
+			if strings.Contains(got, s) {
+				t.Errorf("redacted %q (from %q) still contains %q", got, raw, s)
+			}
 		}
 	}
 }

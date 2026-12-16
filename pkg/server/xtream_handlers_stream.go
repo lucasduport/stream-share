@@ -431,7 +431,7 @@ func (c *Config) xtreamProxyCredentialsStreamHandler(ctx *gin.Context) {
 	utils.DebugLog("Direct stream request with proxy credentials: username=%s, id=%s", utils.MaskString(ctx.Param("username")), id)
 	rpURL, err := url.Parse(fmt.Sprintf("%s/%s/%s/%s", c.XtreamBaseURL, c.XtreamUser, c.XtreamPassword, id))
 	if err != nil {
-		utils.ErrorLog("Failed to parse upstream URL: %v", err)
+		utils.ErrorLog("Failed to parse upstream URL: %s", utils.ErrForLog(err))
 		ctx.AbortWithStatus(500)
 		return
 	}
@@ -446,7 +446,7 @@ func (c *Config) xtreamProxyCredentialsLiveStreamHandler(ctx *gin.Context) {
 	utils.DebugLog("Direct live stream request with proxy credentials: username=%s, id=%s", utils.MaskString(ctx.Param("username")), id)
 	rpURL, err := url.Parse(fmt.Sprintf("%s/live/%s/%s/%s", c.XtreamBaseURL, c.XtreamUser, c.XtreamPassword, id))
 	if err != nil {
-		utils.ErrorLog("Failed to parse upstream URL: %v", err)
+		utils.ErrorLog("Failed to parse upstream URL: %s", utils.ErrForLog(err))
 		ctx.AbortWithStatus(500)
 		return
 	}

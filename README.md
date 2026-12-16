@@ -723,8 +723,6 @@ PostgreSQL is required for state persistence. Configure with:
 
 ## Edge Hardening (Cloudflare & HTTPS)
 
-stream-share serves plain HTTP and expects a reverse proxy to terminate TLS. If you place Cloudflare (or another CDN/WAF) in front:
-
 - **Restrict the origin to the edge's IPs.** Only Cloudflare should be able to reach your server: firewall the origin port to [Cloudflare's IP ranges](https://www.cloudflare.com/ips/) (or your proxy's addresses) so clients cannot bypass the edge and hit the origin directly.
 - **Rate-limit at the edge, carefully.** Rate-limit login/API paths, but exclude — or generously threshold — the stream paths (`/live/`, `/movie/`, `/series/`, player API): IPTV players hold long-lived connections and re-request segments constantly, so aggressive limits (and bot-fight modes, which flag non-browser clients) break legitimate playback. Verify against your player base before enabling.
 - **Enable HSTS gradually.** Once HTTPS works end-to-end, enable HSTS at the edge (Cloudflare: *SSL/TLS → Edge Certificates → HSTS*) starting with a short `max-age` (e.g. 300). Raise it over days or weeks (86400, then 31536000), add `includeSubDomains` only when every subdomain is HTTPS-ready, and treat preload submission as the last step: HSTS is effectively irreversible for the whole `max-age`, and a mistake locks users out.
