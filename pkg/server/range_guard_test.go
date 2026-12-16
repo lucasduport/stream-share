@@ -169,7 +169,7 @@ func TestServeFileCompressedRangeGuard(t *testing.T) {
 	if w := serve("bytes=0-99"); w.Code != http.StatusPartialContent {
 		t.Fatalf("single-range status = %d, want 206", w.Code)
 	}
-	if w := serve(rangeSet(maxServeRanges+1)); w.Code != http.StatusRequestedRangeNotSatisfiable {
+	if w := serve(rangeSet(maxServeRanges + 1)); w.Code != http.StatusRequestedRangeNotSatisfiable {
 		t.Fatalf("excessive-ranges status = %d, want 416", w.Code)
 	}
 }

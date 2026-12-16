@@ -80,7 +80,7 @@ func TestSlowHeadersClosedByReadHeaderTimeout(t *testing.T) {
 	if err != nil {
 		t.Fatalf("dial: %v", err)
 	}
-	defer conn.Close()
+	defer func() { _ = conn.Close() }()
 	// No terminating CRLF: the server is still reading headers.
 	_, _ = fmt.Fprintf(conn, "GET / HTTP/1.1\r\nHost: example\r\nX-Slow: 1\r\n")
 
@@ -100,7 +100,7 @@ func TestSlowHeadersClosedByReadHeaderTimeout(t *testing.T) {
 	if err != nil {
 		t.Fatalf("control request: %v", err)
 	}
-	defer resp.Body.Close()
+	defer func() { _ = resp.Body.Close() }()
 	if resp.StatusCode != http.StatusOK {
 		t.Fatalf("control request status = %d, want 200", resp.StatusCode)
 	}
@@ -118,7 +118,7 @@ func TestOversizedHeadersRejected(t *testing.T) {
 	if err != nil {
 		t.Fatalf("dial: %v", err)
 	}
-	defer conn.Close()
+	defer func() { _ = conn.Close() }()
 	// The wire read limit is MaxHeaderBytes plus a 4096-byte bufio slop, so
 	// the padding must clearly exceed MaxHeaderBytes+4096.
 	_, _ = fmt.Fprintf(conn, "GET / HTTP/1.1\r\nHost: example\r\nX-Pad: %s\r\n\r\n", strings.Repeat("a", 16<<10))
@@ -139,7 +139,7 @@ func TestOversizedHeadersRejected(t *testing.T) {
 	if err != nil {
 		t.Fatalf("control request: %v", err)
 	}
-	defer resp.Body.Close()
+	defer func() { _ = resp.Body.Close() }()
 	if resp.StatusCode != http.StatusOK {
 		t.Fatalf("control request status = %d, want 200", resp.StatusCode)
 	}
@@ -156,7 +156,7 @@ func TestIdleKeepAliveReaped(t *testing.T) {
 	if err != nil {
 		t.Fatalf("dial: %v", err)
 	}
-	defer conn.Close()
+	defer func() { _ = conn.Close() }()
 	br := bufio.NewReader(conn)
 	readResp := func() error {
 		_, _ = fmt.Fprintf(conn, "GET / HTTP/1.1\r\nHost: example\r\n\r\n")
@@ -164,7 +164,7 @@ func TestIdleKeepAliveReaped(t *testing.T) {
 		if err != nil {
 			return err
 		}
-		defer resp.Body.Close()
+		defer func() { _ = resp.Body.Close() }()
 		_, err = io.Copy(io.Discard, resp.Body)
 		return err
 	}
@@ -206,7 +206,7 @@ func TestLongLivedStreamCompletes(t *testing.T) {
 	if err != nil {
 		t.Fatalf("get: %v", err)
 	}
-	defer resp.Body.Close()
+	defer func() { _ = resp.Body.Close() }()
 	body, err := io.ReadAll(resp.Body)
 	if err != nil {
 		t.Fatalf("read body: %v", err)
