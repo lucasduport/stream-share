@@ -48,7 +48,11 @@ func (c *Config) verboseRequestLogger() gin.HandlerFunc {
 // the matched pattern (ctx.FullPath()); "" keeps scheme/host, masks userinfo.
 func (c *Config) redactRequestURI(u *url.URL, route string) string {
 	secrets := map[string]bool{}
-	for _, s := range []string{c.User.String(), c.Password.String(), c.XtreamUser.String(), c.XtreamPassword.String()} {
+	var credentials []string
+	if p := c.ProxyConfig; p != nil {
+		credentials = []string{p.User.String(), p.Password.String(), p.XtreamUser.String(), p.XtreamPassword.String()}
+	}
+	for _, s := range credentials {
 		if s == "" {
 			continue
 		}
