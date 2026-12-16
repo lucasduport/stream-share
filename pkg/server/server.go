@@ -535,14 +535,13 @@ func (c *Config) Serve() error {
 	}
 
 	// Startup is complete; mark the service ready so /healthz returns 200 (and the
-	// container reports healthy) from here on. router.Run below starts accepting
-	// connections, so any request that reaches /healthz is necessarily past this
-	// point.
+	// container reports healthy) from here on. The HTTP server below starts accepting
+	// connections, so any request that reaches /healthz is necessarily past this point.
 	atomic.StoreInt32(&c.ready, 1)
 
 	// Add a message to indicate the server is ready
 	utils.InfoLog("[stream-share] Server is ready and listening on :%d", c.HostConfig.Port)
-	return router.Run(fmt.Sprintf(":%d", c.HostConfig.Port))
+	return newHTTPServer(fmt.Sprintf(":%d", c.HostConfig.Port), router).ListenAndServe()
 }
 
 // quietRequestLogger logs only failed HTTP requests (status >= 400), keeping the

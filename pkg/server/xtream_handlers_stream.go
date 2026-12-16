@@ -37,6 +37,11 @@ import (
 )
 
 func (c *Config) xtreamApiGet(ctx *gin.Context) {
+	// This handler only serves the M3U file; reject pathological range
+	// counts before any playlist generation or file work (range_guard.go).
+	if rejectExcessiveRanges(ctx) {
+		return
+	}
 	const (
 		apiGet = "apiget"
 	)
