@@ -149,6 +149,7 @@ It supports:
 			// Reverse proxy / public URL
 			ReverseProxyEnabled: viper.GetBool("reverse-proxy-enabled"),
 			PublicBaseURL:       viper.GetString("public-base-url"),
+			CorsAllowedOrigins:  viper.GetString("cors-allowed-origins"),
 
 			// VOD caching
 			VODCacheEnabled:    viper.GetBool("vod-cache-enabled"),
@@ -300,6 +301,7 @@ func init() {
 	// Reverse proxy / public URL configuration
 	rootCmd.Flags().Bool("reverse-proxy-enabled", false, "Behind a reverse proxy: drop the port in generated public URLs")
 	rootCmd.Flags().String("public-base-url", "", "Public base URL used for generated download links (e.g. https://example.com)")
+	rootCmd.Flags().String("cors-allowed-origins", "", "Comma-separated exact browser origins allowed cross-origin (CORS) access, e.g. \"https://dashboard.example.com\"; empty denies all cross-origin browser requests (IPTV players are unaffected)")
 
 	// VOD caching configuration
 	rootCmd.Flags().Bool("vod-cache-enabled", false, "Enable local caching of VOD/series streams")

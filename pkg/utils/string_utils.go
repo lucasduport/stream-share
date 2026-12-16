@@ -23,6 +23,7 @@ import (
 	"encoding/base64"
 	"fmt"
 	"net"
+	"net/url"
 	"strconv"
 	"strings"
 	"time"
@@ -40,32 +41,57 @@ func MaskString(s string) string {
 	}
 }
 
-// MaskURL masks sensitive parts of URLs for logging: the user/pass path
-// segments of stream URLs (http://host/path/user/pass/id) and the username and
-// password query parameters of API URLs (get.php?username=...&password=...).
+// MaskURL masks sensitive parts of URLs for logging: user/pass path segments
+// of stream URLs, query credentials (via MaskQuery) and userinfo.
 func MaskURL(urlStr string) string {
 	query := ""
 	if i := strings.IndexByte(urlStr, '?'); i >= 0 {
 		urlStr, query = urlStr[:i], urlStr[i+1:]
 	}
 	parts := strings.Split(urlStr, "/")
+	// Stream URLs carry the username and password as the two path segments
+	// just before the stream id; mask them at the classic fixed positions and
+	// counted from the end so base-path prefixes cannot shift them out of the
+	// mask (over-masking is safe; leaking is not).
+	mask := map[int]bool{}
 	if len(parts) >= 7 {
-		// For URLs like http://host/path/user/pass/id
-		parts[5] = MaskString(parts[5]) // Password
-		parts[4] = MaskString(parts[4]) // Username
+		mask[4], mask[5] = true, true
+	}
+	if len(parts) >= 6 {
+		mask[len(parts)-3], mask[len(parts)-2] = true, true
+	}
+	for i := range mask {
+		parts[i] = MaskString(parts[i])
+	}
+	if len(parts) >= 3 && strings.HasSuffix(parts[0], ":") {
+		if at := strings.LastIndex(parts[2], "@"); at >= 0 {
+			parts[2] = "***@" + parts[2][at+1:] // userinfo has no logging value
+		}
 	}
 	out := strings.Join(parts, "/")
 	if query == "" {
 		return out
 	}
-	params := strings.Split(query, "&")
-	for i, kv := range params {
+	return out + "?" + MaskQuery(query)
+}
+
+// MaskQuery masks the username/password parameters of a raw query string.
+// Keys are decoded once (as net/url decodes them for authentication) before
+// comparing, so encoded spellings cannot bypass the mask; undecodable keys
+// fail closed.
+func MaskQuery(rawQuery string) string {
+	parts := strings.Split(rawQuery, "&")
+	for i, kv := range parts {
 		k, _, _ := strings.Cut(kv, "=")
-		if k == "username" || k == "password" {
-			params[i] = k + "=***"
+		d, err := url.QueryUnescape(k)
+		switch {
+		case err != nil:
+			parts[i] = "***"
+		case d == "username" || d == "password":
+			parts[i] = k + "=***"
 		}
 	}
-	return out + "?" + strings.Join(params, "&")
+	return strings.Join(parts, "&")
 }
 
 // NormalizeHostname sanitizes an operator-supplied hostname so it can be safely

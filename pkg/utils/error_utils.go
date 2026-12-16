@@ -19,12 +19,28 @@
 package utils
 
 import (
+	"errors"
 	"fmt"
+	"net/url"
 	"os"
 	"path/filepath"
 	"runtime"
 	"strings"
 )
+
+// ErrForLog renders an error for logging with embedded URL credentials
+// removed: *url.Error layers are unwrapped to their reason (the credentialed
+// URL is dropped) and residual text goes through MaskURL.
+func ErrForLog(err error) string {
+	var ue *url.Error
+	for err != nil && errors.As(err, &ue) {
+		err = ue.Err
+	}
+	if err == nil {
+		return ""
+	}
+	return MaskURL(err.Error())
+}
 
 // ErrorDetailLevel represents the level of error detail to display
 type ErrorDetailLevel int

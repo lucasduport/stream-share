@@ -118,7 +118,7 @@ func (c *Config) xtreamHlsStream(ctx *gin.Context) {
 }
 
 func (c *Config) hlsXtreamStream(ctx *gin.Context, oriURL *url.URL) {
-	utils.DebugLog("HLS stream request with URL: %s", oriURL.String())
+	utils.DebugLog("HLS stream request with URL: %s", c.redactRequestURI(oriURL, ""))
 	client := &http.Client{CheckRedirect: func(req *http.Request, via []*http.Request) error { return http.ErrUseLastResponse }}
 	c.proxyHlsChunk(ctx, client, oriURL.String())
 }

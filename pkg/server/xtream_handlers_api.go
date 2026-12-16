@@ -161,7 +161,7 @@ func (c *Config) startGetPHPRefresh(cacheKey, rawURL string, hasCopy bool) *getP
 // file atomically when complete. Only a player with nothing cached at all
 // waits for the download, and it stops waiting when it disconnects.
 func (c *Config) xtreamGet(ctx *gin.Context) {
-	utils.DebugLog("Xtream backend request: user=%s, baseURL=%s", c.XtreamUser.String(), c.XtreamBaseURL)
+	utils.DebugLog("Xtream backend request: user=%s, baseURL=%s", utils.MaskString(c.XtreamUser.String()), c.XtreamBaseURL)
 
 	upstreamQ := url.Values{}
 	upstreamQ.Set("username", c.XtreamUser.String())
