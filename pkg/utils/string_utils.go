@@ -20,6 +20,7 @@ package utils
 
 import (
 	"crypto/rand"
+	"encoding/base64"
 	"fmt"
 	"net"
 	"strconv"
@@ -154,23 +155,34 @@ func HumanBytes(b int64) string {
 	return fmt.Sprintf("%.1f %s", float64(b)/float64(div), pre[exp])
 }
 
-// tokenAlphabet is the base62 alphabet used for short tokens: 0-9, A-Z, a-z.
-// Eight characters over this alphabet give ~47 bits of entropy, far fewer
-// collisions than a hex token of the same length while staying remote-friendly.
-const tokenAlphabet = "0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz"
-
-// GenerateShortToken returns a cryptographically-random token of the given
-// length over the base62 tokenAlphabet. A non-positive length defaults to 8.
-func GenerateShortToken(length int) (string, error) {
-	if length <= 0 {
-		length = 8
-	}
-	buf := make([]byte, length)
-	if _, err := rand.Read(buf); err != nil {
+// GenerateToken returns a cryptographically random 128-bit URL-safe token:
+// 16 bytes from crypto/rand encoded as unpadded base64url, always 22
+// characters. Encoding whole bytes (instead of mapping bytes onto an alphabet
+// with modulo, which is biased) keeps the output unbiased, and 128 bits make
+// collisions negligible. It is the canonical generator for temporary-link
+// and live-share tokens.
+func GenerateToken() (string, error) {
+	b := make([]byte, 16)
+	if _, err := rand.Read(b); err != nil {
 		return "", err
 	}
-	for i, c := range buf {
-		buf[i] = tokenAlphabet[int(c)%len(tokenAlphabet)]
+	return base64.RawURLEncoding.EncodeToString(b), nil
+}
+
+// IsLegacyShortToken reports whether token has the legacy temporary-link
+// shape: exactly eight base62 characters (0-9, A-Z, a-z), the format used
+// before 128-bit tokens. New tokens are always 22 base64url characters, so
+// this never matches them; live-share tokens share that format and are
+// likewise unaffected.
+func IsLegacyShortToken(token string) bool {
+	if len(token) != 8 {
+		return false
 	}
-	return string(buf), nil
+	for i := 0; i < len(token); i++ {
+		c := token[i]
+		if !('0' <= c && c <= '9' || 'A' <= c && c <= 'Z' || 'a' <= c && c <= 'z') {
+			return false
+		}
+	}
+	return true
 }

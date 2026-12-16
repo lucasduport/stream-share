@@ -40,7 +40,7 @@ func (sm *SessionManager) GenerateTemporaryLink(username, streamID, title, rawUR
 
 	var token string
 	for attempt := 0; attempt < 5; attempt++ {
-		t, err := utils.GenerateShortToken(8)
+		t, err := utils.GenerateToken()
 		if err != nil {
 			return "", fmt.Errorf("failed to generate token: %v", err)
 		}
@@ -77,6 +77,35 @@ func (sm *SessionManager) GenerateTemporaryLink(username, streamID, title, rawUR
 
 	utils.InfoLog("Generated temporary link for user %s, expires at %v", username, expiresAt)
 	return token, nil
+}
+
+// revokeLegacyTempLinks is the one-time startup migration that revokes legacy
+// eight-character temporary links (the pre-128-bit token format): they are
+// dropped from the in-memory map and deleted from the database, so lookups of
+// old links fail from the moment the new version starts. New 22-character
+// base64url tokens never match the legacy shape, and live-share tokens live in
+// a separate store and table, so both are unaffected. It runs once from
+// NewSessionManager; failures are logged, not fatal to bootstrap.
+func (sm *SessionManager) revokeLegacyTempLinks() {
+	sm.tempLinkLock.Lock()
+	memRevoked := 0
+	for token := range sm.tempLinks {
+		if utils.IsLegacyShortToken(token) {
+			delete(sm.tempLinks, token)
+			memRevoked++
+		}
+	}
+	sm.tempLinkLock.Unlock()
+	if sm.db != nil {
+		if n, err := sm.db.RevokeLegacyTemporaryLinks(); err != nil {
+			utils.WarnLog("Temporary links: legacy-link revocation failed: %v", err)
+		} else if n > 0 {
+			utils.InfoLog("Temporary links: revoked %d legacy short link(s) in the database", n)
+		}
+	}
+	if memRevoked > 0 {
+		utils.InfoLog("Temporary links: dropped %d legacy short link(s) from memory", memRevoked)
+	}
 }
 
 // GetTemporaryLink retrieves a temporary link by token
