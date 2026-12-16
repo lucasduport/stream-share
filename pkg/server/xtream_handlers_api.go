@@ -467,9 +467,9 @@ func (c *Config) servePlayerAPICatalog(ctx *gin.Context, action, key string, q u
 }
 
 func (c *Config) xtreamPlayerAPIGET(ctx *gin.Context) {
-	q, err := parseBoundedParams(ctx.Request.URL.RawQuery)
+	q, err := boundedQuery(ctx.Request)
 	if err != nil {
-		_ = ctx.AbortWithError(http.StatusBadRequest, err)
+		abortParseError(ctx, err)
 		return
 	}
 	c.xtreamPlayerAPI(ctx, q)
@@ -577,7 +577,7 @@ func (c *Config) xtreamPlayerAPIPOST(ctx *gin.Context) {
 			return
 		}
 	}
-	q, ok := viewerForm(ctx)
+	q, ok := playerAPIBody(ctx)
 	if !ok {
 		return
 	}

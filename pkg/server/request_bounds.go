@@ -19,7 +19,7 @@
 package server
 
 import (
-	"bytes"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -29,52 +29,56 @@ import (
 	"strings"
 
 	"github.com/gin-gonic/gin"
-	"github.com/lucasduport/stream-share/pkg/types"
 )
 
-// Request parsing bounds. Viewer credentials and player_api actions are short
-// and internal API JSON payloads are small, so anything larger is abuse.
+// Request parsing bounds: viewer credentials and player_api actions are short,
+// so larger inputs are abuse.
 const (
-	maxFormBodyBytes = 8 << 10 // viewer URL-encoded bodies (auth, player_api)
-	maxJSONBodyBytes = 1 << 20 // internal API JSON bodies
+	maxFormBodyBytes = 8 << 10 // viewer bodies (URL-encoded or JSON)
+	maxQueryBytes    = 8 << 10 // raw query string
 	maxRequestParams = 32      // per query string, and separately per form body
 )
 
-// playerAPIFormKey is the gin context key under which appAuthenticate stores
-// the bounded player_api.php POST parameters for xtreamPlayerAPIPOST, so the
-// body is read and parsed once instead of once per handler.
+// playerAPIFormKey is the gin context key under which appAuthenticate stores the
+// bounded player_api.php POST parameters for xtreamPlayerAPIPOST, so the body is
+// read once, not once per handler.
 const playerAPIFormKey = "stream-share/player-api-form"
 
-var (
-	errBodyTooLarge  = errors.New("request body too large")
-	errTooManyParams = errors.New("too many request parameters")
-)
+var errTooLarge = errors.New("request too large")
+var errTooManyParams = errors.New("too many request parameters")
+
+// abortParseError aborts with 413 for oversized inputs, 400 for the rest.
+func abortParseError(ctx *gin.Context, err error) {
+	status := http.StatusBadRequest
+	if errors.Is(err, errTooLarge) {
+		status = http.StatusRequestEntityTooLarge
+	}
+	_ = ctx.AbortWithError(status, err)
+}
 
 // readBoundedBody reads r's body, refusing it up front when Content-Length
-// exceeds maxBytes and capping the read at maxBytes+1 so chunked or
-// unknown-length bodies cannot pull unbounded data into memory either. A body
-// of exactly maxBytes bytes is accepted.
+// exceeds maxBytes and capping the read at maxBytes+1 so chunked bodies cannot
+// pull unbounded data into memory either. Exactly maxBytes bytes is accepted.
 func readBoundedBody(r *http.Request, maxBytes int64) ([]byte, error) {
 	if r.Body == nil {
 		return nil, nil
 	}
 	if r.ContentLength > maxBytes {
-		return nil, errBodyTooLarge
+		return nil, errTooLarge
 	}
 	b, err := io.ReadAll(io.LimitReader(r.Body, maxBytes+1))
 	if err != nil {
 		return nil, err
 	}
 	if int64(len(b)) > maxBytes {
-		return nil, errBodyTooLarge
+		return nil, errTooLarge
 	}
 	return b, nil
 }
 
-// parseBoundedParams parses a raw URL-encoded query string or form body,
-// refusing more than maxRequestParams parameters before parsing (so a hostile
-// string cannot force unbounded allocation) and counting again afterwards
-// because url.ParseQuery silently drops invalid pairs.
+// parseBoundedParams parses a raw URL-encoded string, refusing more than
+// maxRequestParams parameters before parsing (no unbounded allocation) and
+// counting again after, because url.ParseQuery silently drops invalid pairs.
 func parseBoundedParams(raw string) (url.Values, error) {
 	if raw == "" {
 		return url.Values{}, nil
@@ -96,8 +100,15 @@ func parseBoundedParams(raw string) (url.Values, error) {
 	return v, nil
 }
 
-// isMultipart reports whether the request carries a multipart/form-data body,
-// including behind a malformed Content-Type header.
+// boundedQuery parses the raw query string under the byte and parameter bounds.
+func boundedQuery(r *http.Request) (url.Values, error) {
+	if len(r.URL.RawQuery) > maxQueryBytes {
+		return nil, errTooLarge
+	}
+	return parseBoundedParams(r.URL.RawQuery)
+}
+
+// isMultipart reports a multipart/form-data body, even behind a malformed header.
 func isMultipart(r *http.Request) bool {
 	ct := strings.ToLower(strings.TrimSpace(r.Header.Get("Content-Type")))
 	if ct == "" {
@@ -109,82 +120,80 @@ func isMultipart(r *http.Request) bool {
 	return strings.HasPrefix(ct, "multipart/form-data")
 }
 
-// viewerForm returns the parameters of a viewer-facing request: the URL query
-// plus, on POST/PUT/PATCH, an application/x-www-form-urlencoded body (body
-// values win, matching the ParseForm semantics the former ctx.Bind relied on).
-// A missing Content-Type is treated as a form too: players are sloppy about
-// the header and appAuthenticate historically ignored it.
-//
-// Every input is bounded: multipart/form-data is refused with 415 (StreamShare
-// has no upload use case — streaming is GET/Range-based, viewer POSTs are
-// URL-encoded, internal POST APIs are JSON), bodies are capped at
-// maxFormBodyBytes via Content-Length and io.LimitReader, and the query and
-// body each carry at most maxRequestParams parameters. Other content types are
-// not parsed as forms; the query alone applies. Violations abort the context
-// with 400, 413 or 415 and return false.
+// viewerForm returns a viewer request's parameters, replacing the former
+// ctx.Bind: the URL query, plus on POST/PUT/PATCH a body dispatched on
+// Content-Type like the old binding — URL-encoded bodies merge over the query,
+// JSON bodies supply credentials alone, other Content-Types leave the body
+// unread. multipart gets 415 (no upload use case). Query and body are capped
+// at 8 KiB and maxRequestParams parameters; oversized gets 413, malformed 400.
 func viewerForm(ctx *gin.Context) (url.Values, bool) {
 	r := ctx.Request
 	if isMultipart(r) {
 		ctx.AbortWithStatus(http.StatusUnsupportedMediaType)
 		return nil, false
 	}
-	q, err := parseBoundedParams(r.URL.RawQuery)
+	q, err := boundedQuery(r)
 	if err != nil {
-		_ = ctx.AbortWithError(http.StatusBadRequest, err)
+		abortParseError(ctx, err)
 		return nil, false
 	}
 	if r.Method != http.MethodPost && r.Method != http.MethodPut && r.Method != http.MethodPatch {
 		return q, true
 	}
-	if ct := strings.TrimSpace(r.Header.Get("Content-Type")); ct != "" {
-		mediaType, _, err := mime.ParseMediaType(ct)
-		if err != nil || mediaType != "application/x-www-form-urlencoded" {
-			return q, true // not a form body: leave it unread, query alone applies
+	mediaType, _, _ := mime.ParseMediaType(strings.TrimSpace(r.Header.Get("Content-Type")))
+	switch mediaType {
+	case "application/x-www-form-urlencoded":
+		body, err := readBoundedBody(r, maxFormBodyBytes)
+		if err != nil {
+			abortParseError(ctx, err)
+			return nil, false
 		}
+		form, err := parseBoundedParams(string(body))
+		if err != nil {
+			abortParseError(ctx, err)
+			return nil, false
+		}
+		for k, vs := range form {
+			q[k] = vs
+		}
+		return q, true
+	case "application/json":
+		// The old JSON binding took credentials from the body alone.
+		body, err := readBoundedBody(r, maxFormBodyBytes)
+		if err != nil {
+			abortParseError(ctx, err)
+			return nil, false
+		}
+		var creds struct{ Username, Password string }
+		if err := json.Unmarshal(body, &creds); err != nil {
+			abortParseError(ctx, err)
+			return nil, false
+		}
+		return url.Values{"username": {creds.Username}, "password": {creds.Password}}, true
+	default:
+		// Missing or other Content-Type: the old ParseForm left the body unread.
+		return q, true
+	}
+}
+
+// playerAPIBody parses a player_api.php POST body as appAuthenticate always
+// did: the body alone, URL-encoded whatever the Content-Type, query ignored;
+// multipart gets 415 like on every viewer endpoint.
+func playerAPIBody(ctx *gin.Context) (url.Values, bool) {
+	r := ctx.Request
+	if isMultipart(r) {
+		ctx.AbortWithStatus(http.StatusUnsupportedMediaType)
+		return nil, false
 	}
 	body, err := readBoundedBody(r, maxFormBodyBytes)
 	if err != nil {
-		if errors.Is(err, errBodyTooLarge) {
-			ctx.AbortWithStatus(http.StatusRequestEntityTooLarge)
-		} else {
-			_ = ctx.AbortWithError(http.StatusBadRequest, err)
-		}
+		abortParseError(ctx, err)
 		return nil, false
 	}
-	form, err := parseBoundedParams(string(body))
+	q, err := parseBoundedParams(string(body))
 	if err != nil {
-		_ = ctx.AbortWithError(http.StatusBadRequest, err)
+		abortParseError(ctx, err)
 		return nil, false
-	}
-	for k, vs := range form {
-		q[k] = vs
 	}
 	return q, true
-}
-
-// boundedJSONBody caps internal API request bodies at maxJSONBodyBytes. It runs
-// after apiKeyAuth, so only authenticated callers are ever buffered. Oversized
-// bodies are refused with 413 before the handler — and its database or provider
-// calls — runs; accepted bodies are replayed so ShouldBindJSON reads them
-// unchanged.
-func boundedJSONBody() gin.HandlerFunc {
-	return func(ctx *gin.Context) {
-		r := ctx.Request
-		if r.Body == nil || r.ContentLength == 0 {
-			ctx.Next()
-			return
-		}
-		b, err := readBoundedBody(r, maxJSONBodyBytes)
-		if err != nil {
-			msg, status := "unreadable request body", http.StatusBadRequest
-			if errors.Is(err, errBodyTooLarge) {
-				msg, status = errBodyTooLarge.Error(), http.StatusRequestEntityTooLarge
-			}
-			ctx.AbortWithStatusJSON(status, types.APIResponse{Success: false, Error: msg})
-			return
-		}
-		r.Body = io.NopCloser(bytes.NewReader(b))
-		r.ContentLength = int64(len(b))
-		ctx.Next()
-	}
 }

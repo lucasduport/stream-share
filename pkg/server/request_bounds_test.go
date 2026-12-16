@@ -31,7 +31,10 @@ import (
 	"github.com/lucasduport/stream-share/pkg/config"
 )
 
-const formCT = "application/x-www-form-urlencoded"
+const (
+	formCT = "application/x-www-form-urlencoded"
+	jsonCT = "application/json"
+)
 
 // viewerTestConfig returns a Config with local credentials alice/secret.
 func viewerTestConfig() *Config {
@@ -67,9 +70,10 @@ func doRequest(r *gin.Engine, method, target, ct, body string, chunked bool) *ht
 	return w
 }
 
-// TestViewerAuthCompatibility covers the logins that must keep working (GET
-// query, POST form, body precedence, missing Content-Type) and the rejections:
-// bad credentials 401, malformed form 400, multipart 415.
+// TestViewerAuthCompatibility pins the logins that must keep working (GET
+// query, POST form, JSON body, body precedence) and the rejections: 401 bad
+// credentials, 400 malformed form, 415 multipart. Missing or foreign
+// Content-Types leave the body unread, as the old ctx.Bind did.
 func TestViewerAuthCompatibility(t *testing.T) {
 	r := newViewerRouter(viewerTestConfig())
 	cases := []struct {
@@ -78,13 +82,16 @@ func TestViewerAuthCompatibility(t *testing.T) {
 	}{
 		{"get query login", "GET", "/get.php?username=alice&password=secret", "", "", 200},
 		{"get query wrong password", "GET", "/get.php?username=alice&password=nope", "", "", 401},
-		{"get query missing password", "GET", "/get.php?username=alice", "", "", 400},
 		{"post form login", "POST", "/get.php", formCT, "username=alice&password=secret", 200},
 		{"post form wrong password", "POST", "/get.php", formCT, "username=alice&password=nope", 401},
 		{"post form missing username", "POST", "/get.php", formCT, "password=secret", 400},
 		{"post body beats query", "POST", "/get.php?username=alice&password=nope", formCT, "username=alice&password=secret", 200},
-		{"post no content type", "POST", "/get.php", "", "username=alice&password=secret", 200},
-		{"post json body not parsed", "POST", "/get.php?username=alice&password=secret", "application/json", `{"username":"mallory"}`, 200},
+		{"post no content type body unread", "POST", "/get.php", "", "username=alice&password=secret", 400},
+		{"post no content type query login", "POST", "/get.php?username=alice&password=secret", "", "", 200},
+		{"post json login", "POST", "/get.php", jsonCT, `{"username":"alice","password":"secret"}`, 200},
+		{"post json wrong password", "POST", "/get.php", jsonCT, `{"username":"alice","password":"nope"}`, 401},
+		{"post json malformed", "POST", "/get.php", jsonCT, `{bad`, 400},
+		{"post json ignores query", "POST", "/get.php?username=mallory&password=x", jsonCT, `{"username":"alice","password":"secret"}`, 200},
 		{"malformed query", "GET", "/get.php?username=alice&password=%zz", "", "", 400},
 		{"malformed form", "POST", "/get.php", formCT, "username=alice&password=%zz", 400},
 		{"multipart get.php", "POST", "/get.php", "multipart/form-data; boundary=x", "--x--", 415},
@@ -132,30 +139,36 @@ func TestViewerAuthParamCountLimits(t *testing.T) {
 	ctx.Request = httptest.NewRequest("GET", "/player_api.php?"+strings.Repeat("a=1&", maxRequestParams)+"a=1", nil)
 	viewerTestConfig().xtreamPlayerAPIGET(ctx)
 	if w.Code != http.StatusBadRequest {
-		t.Fatalf("player_api GET over limit: status = %d, want 400", w.Code)
+		t.Fatalf("player_api GET over param limit: status = %d, want 400", w.Code)
 	}
 }
 
-// TestViewerAuthBodyLimits verifies the form body cap: exactly at the limit is
-// accepted, one byte over is refused with 413, known or unknown Content-Length.
-func TestViewerAuthBodyLimits(t *testing.T) {
+// TestViewerAuthLimits: body and raw query at the byte limit pass, one byte
+// over gets 413, known or unknown Content-Length.
+func TestViewerAuthLimits(t *testing.T) {
 	r := newViewerRouter(viewerTestConfig())
 	prefix := "username=alice&password=secret&pad="
-	atLimit := prefix + strings.Repeat("x", maxFormBodyBytes-len(prefix))
-	if w := doRequest(r, "POST", "/get.php", formCT, atLimit, false); w.Code != 200 {
+	body := prefix + strings.Repeat("x", maxFormBodyBytes-len(prefix))
+	query := prefix + strings.Repeat("x", maxQueryBytes-len(prefix))
+	if w := doRequest(r, "POST", "/get.php", formCT, body, false); w.Code != 200 {
 		t.Fatalf("body at limit: status = %d, want 200", w.Code)
 	}
-	over := atLimit + "x"
-	if w := doRequest(r, "POST", "/get.php", formCT, over, false); w.Code != 413 {
+	if w := doRequest(r, "POST", "/get.php", formCT, body+"x", false); w.Code != 413 {
 		t.Fatalf("body over limit: status = %d, want 413", w.Code)
 	}
-	if w := doRequest(r, "POST", "/get.php", formCT, over, true); w.Code != 413 {
+	if w := doRequest(r, "POST", "/get.php", formCT, body+"x", true); w.Code != 413 {
 		t.Fatalf("chunked body over limit: status = %d, want 413", w.Code)
+	}
+	if w := doRequest(r, "GET", "/get.php?"+query, "", "", false); w.Code != 200 {
+		t.Fatalf("query at byte limit: status = %d, want 200", w.Code)
+	}
+	if w := doRequest(r, "GET", "/get.php?"+query+"x", "", "", false); w.Code != 413 {
+		t.Fatalf("query over byte limit: status = %d, want 413", w.Code)
 	}
 }
 
-// TestViewerAuthOverLimitSkipsLDAP verifies an over-limit body is refused
-// before any LDAP dial, and that a well-formed request does dial (not vacuous).
+// TestViewerAuthOverLimitSkipsLDAP: an over-limit body is refused before any
+// LDAP dial, and a well-formed request does dial (not vacuous).
 func TestViewerAuthOverLimitSkipsLDAP(t *testing.T) {
 	// Counting listener that closes connections at once: dials are observed and fail fast.
 	ln, err := net.Listen("tcp", "127.0.0.1:0")
@@ -185,8 +198,7 @@ func TestViewerAuthOverLimitSkipsLDAP(t *testing.T) {
 	if n := dials.Load(); n != 0 {
 		t.Fatalf("over-limit body triggered %d LDAP dials, want 0", n)
 	}
-	// A well-formed request does dial (and fails against the dead listener),
-	// so the zero-dial assertion above is not vacuous.
+	// A well-formed request does dial (and fails against the dead listener).
 	if w := doRequest(r, "POST", "/get.php", formCT, "username=alice&password=secret", false); w.Code != 401 {
 		t.Fatalf("valid form against dead LDAP: status = %d, want 401", w.Code)
 	}
@@ -195,9 +207,25 @@ func TestViewerAuthOverLimitSkipsLDAP(t *testing.T) {
 	}
 }
 
+// TestPlayerAPIPOSTBodyOnlyCredentials pins player_api POST semantics:
+// credentials come from the body alone (query ignored, as appAuthenticate
+// always behaved), whatever the Content-Type.
+func TestPlayerAPIPOSTBodyOnlyCredentials(t *testing.T) {
+	r := newViewerRouter(viewerTestConfig())
+	if w := doRequest(r, "POST", "/player_api.php?username=alice&password=secret", formCT, "", false); w.Code != 400 {
+		t.Fatalf("query-only player_api POST: status = %d, want 400", w.Code)
+	}
+	for _, ct := range []string{"", formCT, "text/plain"} {
+		w := doRequest(r, "POST", "/player_api.php", ct, "username=alice&password=secret", false)
+		if w.Code != 200 || !strings.Contains(w.Body.String(), "user_info") {
+			t.Fatalf("player_api POST ct=%q: status = %d body = %s", ct, w.Code, w.Body.String())
+		}
+	}
+}
+
 // TestPlayerAPIPOSTBoundsAndActions verifies the player_api.php chains: action
-// parameters survive the bounded parse and reach the provider, an over-limit
-// body is refused before any provider call, and GET login still works.
+// parameters reach the provider, an over-limit body is refused before any
+// provider call, and GET login still works.
 func TestPlayerAPIPOSTBoundsAndActions(t *testing.T) {
 	invalidateCatalogCache()
 	t.Cleanup(invalidateCatalogCache)
@@ -228,33 +256,5 @@ func TestPlayerAPIPOSTBoundsAndActions(t *testing.T) {
 	w = doRequest(r, "GET", "/player_api.php?username=alice&password=secret", "", "", false)
 	if w.Code != 200 || !strings.Contains(w.Body.String(), "user_info") {
 		t.Fatalf("player_api GET login: status = %d body = %s", w.Code, w.Body.String())
-	}
-}
-
-// TestBoundedJSONBody verifies the internal API cap: at the limit the handler
-// runs; one byte over is refused with 413 before the handler — and its database
-// calls — runs, known or unknown Content-Length.
-func TestBoundedJSONBody(t *testing.T) {
-	gin.SetMode(gin.TestMode)
-	var called atomic.Bool
-	r := gin.New()
-	r.POST("/api", boundedJSONBody(), func(ctx *gin.Context) {
-		called.Store(true)
-		ctx.Status(http.StatusOK)
-	})
-	atLimit := strings.Repeat("x", maxJSONBodyBytes)
-	if w := doRequest(r, "POST", "/api", "application/json", atLimit, false); w.Code != 200 || !called.Load() {
-		t.Fatalf("body at limit: status = %d called = %v", w.Code, called.Load())
-	}
-	called.Store(false)
-	over := atLimit + "x"
-	if w := doRequest(r, "POST", "/api", "application/json", over, false); w.Code != 413 {
-		t.Fatalf("body over limit: status = %d, want 413", w.Code)
-	}
-	if w := doRequest(r, "POST", "/api", "application/json", over, true); w.Code != 413 {
-		t.Fatalf("chunked over limit: status = %d, want 413", w.Code)
-	}
-	if called.Load() {
-		t.Fatal("over-limit body reached the handler")
 	}
 }

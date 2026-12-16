@@ -85,28 +85,23 @@ func (c *Config) apiKeyAuth() gin.HandlerFunc {
 // errMissingCredentials marks a viewer request without a username or password.
 var errMissingCredentials = errors.New("missing username or password")
 
-// viewerCredentials extracts the username/password pair of a viewer request
-// with viewerForm's bounded parsing, aborting with 400 when either is missing.
-// The full parameter set is returned for handlers needing more (player_api).
-func viewerCredentials(ctx *gin.Context) (username, password string, q url.Values, ok bool) {
-	q, ok = viewerForm(ctx)
-	if !ok {
-		return "", "", nil, false
-	}
-	username, password = q.Get("username"), q.Get("password")
+// requireCredentials extracts the username/password pair from parsed parameters,
+// aborting with 400 when either is missing.
+func requireCredentials(ctx *gin.Context, q url.Values) (string, string, bool) {
+	username, password := q.Get("username"), q.Get("password")
 	if username == "" || password == "" {
 		_ = ctx.AbortWithError(http.StatusBadRequest, errMissingCredentials)
-		return "", "", nil, false
+		return "", "", false
 	}
-	return username, password, q, true
+	return username, password, true
 }
 
-// checkCredentials validates a username/password pair against LDAP when
-// enabled, otherwise against the local credentials in constant time.
+// checkCredentials validates a username/password pair against LDAP when enabled,
+// otherwise against the local credentials in constant time.
 func (c *Config) checkCredentials(username, password string) bool {
 	if c.LDAPEnabled {
 		ok := c.ldapAuthenticateCached(username, password)
-		utils.DebugLog("LDAP authentication for user %s: %v", username, ok)
+		utils.DebugLog("LDAP authentication for user %s: %v", utils.MaskString(username), ok)
 		return ok
 	}
 	userMatch := subtle.ConstantTimeCompare([]byte(c.User.String()), []byte(username))
@@ -114,33 +109,40 @@ func (c *Config) checkCredentials(username, password string) bool {
 	return userMatch&passMatch == 1
 }
 
-// authenticate validates viewer credentials from the query string or an
-// application/x-www-form-urlencoded body, replacing the former automatic
-// ctx.Bind with viewerForm's explicit, bounded parsing.
+// authenticate validates viewer credentials from the query string or a POST
+// body, replacing the former ctx.Bind with viewerForm's bounded parsing.
 func (c *Config) authenticate(ctx *gin.Context) {
 	utils.DebugLog("-> Incoming URL: %s", ctx.Request.URL)
-	username, password, _, ok := viewerCredentials(ctx)
+	q, ok := viewerForm(ctx)
+	if !ok {
+		return
+	}
+	username, password, ok := requireCredentials(ctx, q)
 	if !ok {
 		return
 	}
 	if !c.checkCredentials(username, password) {
-		utils.DebugLog("Authentication failed for user: %s", username)
+		utils.DebugLog("Authentication failed for user: %s", utils.MaskString(username))
 		ctx.AbortWithStatus(http.StatusUnauthorized)
 	}
 }
 
-// appAuthenticate validates player_api.php POST credentials and stores the
-// bounded parameters for xtreamPlayerAPIPOST, so the body is read once, not
-// replayed into a second unbounded read.
+// appAuthenticate validates player_api.php POST credentials from the body
+// alone, as before, and stores the bounded parameters for xtreamPlayerAPIPOST
+// so the body is read once, not replayed.
 func (c *Config) appAuthenticate(ctx *gin.Context) {
 	utils.DebugLog("-> Incoming URL: %s", ctx.Request.URL)
-	username, password, q, ok := viewerCredentials(ctx)
+	q, ok := playerAPIBody(ctx)
+	if !ok {
+		return
+	}
+	username, password, ok := requireCredentials(ctx, q)
 	if !ok {
 		return
 	}
 	log.Printf("[stream-share] %v | %s |App Auth\n", time.Now().Format("2006/01/02 - 15:04:05"), ctx.ClientIP())
 	if !c.checkCredentials(username, password) {
-		utils.DebugLog("App authentication failed for user: %s", username)
+		utils.DebugLog("App authentication failed for user: %s", utils.MaskString(username))
 		ctx.AbortWithStatus(http.StatusUnauthorized)
 		return
 	}
