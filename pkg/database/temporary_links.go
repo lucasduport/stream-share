@@ -78,27 +78,6 @@ func (m *DBManager) GetTemporaryLink(token string) (*types.TemporaryLink, error)
 	return link, nil
 }
 
-// RevokeLegacyTemporaryLinks deletes temporary links whose token has the
-// legacy shape — exactly eight base62 characters, the pre-128-bit format — so
-// old short links stop resolving. New tokens are 22 base64url characters and
-// never match the pattern; live shares live in their own table and are
-// untouched. It is a one-time startup migration (see
-// session.SessionManager.revokeLegacyTempLinks) and returns the number of
-// revoked links.
-func (m *DBManager) RevokeLegacyTemporaryLinks() (int64, error) {
-	if m == nil || m.db == nil {
-		return 0, fmt.Errorf("database not initialized")
-	}
-	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-	defer cancel()
-	res, err := m.db.ExecContext(ctx, `DELETE FROM temporary_links WHERE token ~ '^[0-9A-Za-z]{8}$'`)
-	if err != nil {
-		utils.ErrorLog("Database error revoking legacy temporary links: %v", err)
-		return 0, err
-	}
-	return res.RowsAffected()
-}
-
 // CleanupExpiredLinks removes expired temporary links
 func (m *DBManager) CleanupExpiredLinks() (int64, error) {
 	utils.DebugLog("Database: Cleaning up expired temporary links")

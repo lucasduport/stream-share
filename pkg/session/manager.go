@@ -277,7 +277,7 @@ func NewSessionManager(db *database.DBManager) *SessionManager {
 			},
 		},
 	}
-	manager.revokeLegacyTempLinks() // one-time startup migration; see temp_links.go
+
 	// Start cleanup routine (stopped by Stop())
 	go manager.cleanupRoutine()
 

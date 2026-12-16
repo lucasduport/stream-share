@@ -171,8 +171,9 @@ func GenerateToken() (string, error) {
 
 // IsLegacyShortToken reports whether token has the legacy temporary-link
 // shape: exactly eight base62 characters (0-9, A-Z, a-z), the format used
-// before 128-bit tokens. New tokens are always 22 base64url characters, so
-// this never matches them; live-share tokens share that format and are
+// before 128-bit tokens. GetTemporaryLink rejects such tokens outright, so old
+// short links stop resolving immediately. New tokens are always 22 base64url
+// characters and never match; live-share tokens share that format and are
 // likewise unaffected.
 func IsLegacyShortToken(token string) bool {
 	if len(token) != 8 {

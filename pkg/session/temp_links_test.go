@@ -78,9 +78,13 @@ func TestGenerateTemporaryLink_unique(t *testing.T) {
 	}
 }
 
-// The startup migration revokes legacy eight-character links from the
-// in-memory map while new tokens keep resolving.
-func TestRevokeLegacyTempLinks_memory(t *testing.T) {
+// The lookup boundary rejects legacy eight-character tokens outright, with the
+// same not-found/expired error as unknown links, even when one is present in
+// memory and unexpired (so it would otherwise resolve): the check runs before
+// the map and the database are consulted. This is what revokes old short links
+// immediately; leftover rows age out through the normal expired-link cleanup.
+// New 22-character tokens keep resolving.
+func TestGetTemporaryLink_rejectsLegacyToken(t *testing.T) {
 	sm := newTestManager()
 	sm.SetTempLinkTimeout(time.Hour)
 	defer sm.Stop()
@@ -94,20 +98,10 @@ func TestRevokeLegacyTempLinks_memory(t *testing.T) {
 	sm.tempLinks[legacy.Token] = legacy
 	sm.tempLinkLock.Unlock()
 
-	sm.revokeLegacyTempLinks()
-
-	sm.tempLinkLock.RLock()
-	_, legacyLeft := sm.tempLinks[legacy.Token]
-	_, newLeft := sm.tempLinks[newToken]
-	sm.tempLinkLock.RUnlock()
-	if legacyLeft {
-		t.Fatal("legacy token still in memory after revocation")
-	}
-	if !newLeft {
-		t.Fatal("new token removed by the legacy revocation")
-	}
 	if _, err := sm.GetTemporaryLink(legacy.Token); err == nil {
-		t.Fatal("legacy token still resolves after revocation")
+		t.Fatal("legacy token resolved despite being present in memory")
+	} else if err.Error() != "temporary link not found or expired" {
+		t.Fatalf("legacy token error = %q, want the not-found/expired error", err.Error())
 	}
 	if _, err := sm.GetTemporaryLink(newToken); err != nil {
 		t.Fatalf("new token no longer resolves: %v", err)
