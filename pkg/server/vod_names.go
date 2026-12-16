@@ -97,12 +97,12 @@ func (c *Config) vodTitleByID(streamID string) (string, bool) {
 func (c *Config) fetchVODTitle(vodID string) (title string, resolved bool) {
 	client, err := xtreamapi.New(c.XtreamUser.String(), c.XtreamPassword.String(), c.XtreamBaseURL, "")
 	if err != nil {
-		utils.WarnLog("VOD title: failed to create Xtream client: %v", err)
+		utils.WarnLog("VOD title: failed to create Xtream client: %s", utils.ErrForLog(err))
 		return "", false
 	}
 	resp, _, _, err := client.Action(c.ProxyConfig, "get_vod_info", url.Values{"vod_id": {vodID}})
 	if err != nil {
-		utils.DebugLog("VOD title: get_vod_info failed for vod_id=%s: %v", vodID, err)
+		utils.DebugLog("VOD title: get_vod_info failed for vod_id=%s: %s", vodID, utils.ErrForLog(err))
 		return "", false
 	}
 	m, ok := resp.(map[string]interface{})

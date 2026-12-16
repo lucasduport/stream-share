@@ -117,7 +117,11 @@ Stack Trace:
 		err)
 }
 
-// PrintErrorAndReturn prints the error to stderr (if detail level is not None) and returns it
+// PrintErrorAndReturn prints a credential-sanitized rendering of the error to
+// stderr (if detail level is not None) and returns the full-detail wrapped error
+// unchanged for callers. The printed form passes through ErrForLog so nested
+// *url.Error values (which embed provider usernames/passwords in their URLs)
+// cannot leak credentials to the console log.
 func PrintErrorAndReturn(err error) error {
 	if err == nil {
 		return nil
@@ -125,9 +129,10 @@ func PrintErrorAndReturn(err error) error {
 
 	wrappedErr := formatError(err)
 
-	// Only print to console if detail level is not None
+	// Only print to console if detail level is not None. Print the sanitized
+	// form; the returned error keeps full detail for programmatic callers.
 	if getErrorDetailLevel() != ErrorDetailNone {
-		fmt.Fprintln(os.Stderr, wrappedErr)
+		fmt.Fprintln(os.Stderr, ErrForLog(wrappedErr))
 	}
 
 	return wrappedErr

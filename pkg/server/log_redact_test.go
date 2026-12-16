@@ -131,3 +131,50 @@ func TestRedactRequestURISpecialCharCredentials(t *testing.T) {
 		}
 	}
 }
+
+// TestGinDebugRoutePrintingDisabled proves that with the no-op
+// DebugPrintRouteFunc installed by Serve(), route registration in debug mode
+// emits no provider credentials — even though the route patterns embed them.
+func TestGinDebugRoutePrintingDisabled(t *testing.T) {
+	// Save and restore global gin state.
+	oldMode := gin.Mode()
+	oldFunc := gin.DebugPrintRouteFunc
+	oldWriter := gin.DefaultWriter
+	defer func() {
+		gin.SetMode(oldMode)
+		gin.DebugPrintRouteFunc = oldFunc
+		gin.DefaultWriter = oldWriter
+	}()
+
+	const user = "produser42"
+	const pass = "pr0vPass!"
+
+	// First, prove the test is meaningful: with gin's default route printer,
+	// debug-mode route registration DOES leak the credentials.
+	gin.SetMode(gin.DebugMode)
+	gin.DebugPrintRouteFunc = nil // nil = gin falls back to its default printer
+	var leakBuf bytes.Buffer
+	gin.DefaultWriter = &leakBuf
+	leakRouter := gin.New()
+	leakRouter.GET("/"+user+"/"+pass+"/:id", func(ctx *gin.Context) {})
+	if !strings.Contains(leakBuf.String(), user) || !strings.Contains(leakBuf.String(), pass) {
+		t.Fatalf("test setup invalid: default gin route printer did not leak credentials; output: %q", leakBuf.String())
+	}
+
+	// Now install the fix (no-op function, as Serve() does) and re-register.
+	gin.DebugPrintRouteFunc = func(httpMethod, absolutePath, handlerName string, nuHandlers int) {}
+	var buf bytes.Buffer
+	gin.DefaultWriter = &buf
+	router := gin.New()
+	router.GET("/"+user+"/"+pass+"/:id", func(ctx *gin.Context) {})
+	router.GET("/live/"+user+"/"+pass+"/:id", func(ctx *gin.Context) {})
+	router.GET("/movie/"+user+"/"+pass+"/:id", func(ctx *gin.Context) {})
+	router.GET("/series/"+user+"/"+pass+"/:id", func(ctx *gin.Context) {})
+
+	out := buf.String()
+	for _, s := range []string{user, pass} {
+		if strings.Contains(out, s) {
+			t.Errorf("route registration output %q leaks %q", out, s)
+		}
+	}
+}

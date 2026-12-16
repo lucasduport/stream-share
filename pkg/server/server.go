@@ -410,7 +410,7 @@ func (c *Config) Serve() error {
 	}
 
 	if err := c.playlistInitialization(); err != nil {
-		utils.ErrorLog("Playlist initialization failed: %v", err)
+		utils.ErrorLog("Playlist initialization failed: %s", utils.ErrForLog(err))
 		return err
 	}
 
@@ -481,12 +481,17 @@ func (c *Config) Serve() error {
 	// request, which drowns the log in noise from the frequently-polled /healthz
 	// and internal API endpoints. Log only failures (>= 400) unless debug logging
 	// is on, in which case fall back to the full access log.
-	// Release mode unless debug logging is on: in debug mode gin prints every
-	// route at startup, and the Xtream stream routes embed the provider's
-	// username and password in their paths. An explicit GIN_MODE still wins.
+	// Release mode unless debug logging is on. An explicit GIN_MODE still wins.
 	if os.Getenv(gin.EnvGinMode) == "" && !utils.IsDebugLogEnabled() {
 		gin.SetMode(gin.ReleaseMode)
 	}
+	// Disable gin's debug route printing unconditionally: the Xtream stream
+	// routes embed the provider's username and password in their patterns
+	// (routes.go), so even in debug mode gin must not print them at startup.
+	// A no-op (non-nil) function is required: setting DebugPrintRouteFunc to
+	// nil makes gin fall back to its default printer, which still leaks.
+	// Intentional tradeoff: route-debug output is lost entirely.
+	gin.DebugPrintRouteFunc = func(httpMethod, absolutePath, handlerName string, nuHandlers int) {}
 	router := gin.New()
 	if err := c.applyTrustedProxies(router); err != nil {
 		return fmt.Errorf("invalid trusted proxy list: %w", err)
@@ -706,7 +711,7 @@ func (c *Config) handleTemporaryLink(ctx *gin.Context) {
 	// Fallback: proxy upstream URL
 	targetURL, err := url.Parse(tempLink.URL)
 	if err != nil {
-		utils.ErrorLog("Invalid URL in temporary link: %v", err)
+		utils.ErrorLog("Invalid URL in temporary link: %s", utils.ErrForLog(err))
 		ctx.AbortWithStatus(http.StatusInternalServerError)
 		return
 	}
@@ -814,7 +819,7 @@ func (c *Config) multiplexedStream(ctx *gin.Context, targetURL *url.URL) {
 	// two devices on the same account), so every later call names its own.
 	buffer, clientKey, err := c.sessionManager.RequestStream(username, streamID, streamType, streamTitle, targetURL)
 	if err != nil {
-		utils.ErrorLog("Multiplex: RequestStream failed for user=%s %s err=%v", utils.MaskString(username), label, err)
+		utils.ErrorLog("Multiplex: RequestStream failed for user=%s %s err=%s", utils.MaskString(username), label, utils.ErrForLog(err))
 		ctx.AbortWithStatus(http.StatusInternalServerError)
 		return
 	}
@@ -1070,7 +1075,7 @@ func (c *Config) refreshAPIChannelIndex() {
 	// keep getting) the last good catalogue.
 	e, stale, err := fetchCatalogEntry(c.catalogKey("get_live_streams", ""), true, c.catalogFetcher("get_live_streams", nil))
 	if err != nil || stale {
-		utils.WarnLog("stream_names refresh: get_live_streams failed: %v", err)
+		utils.WarnLog("stream_names refresh: get_live_streams failed: %s", utils.ErrForLog(err))
 		return
 	}
 	if n := c.harvestChannelNames(xtreamapi.ProcessResponse(e.data)); n > 0 {

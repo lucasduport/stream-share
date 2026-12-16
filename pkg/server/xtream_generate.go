@@ -42,7 +42,7 @@ func (c *Config) xtreamGenerateM3u(ctx *gin.Context, extension string) (*m3u.Pla
 	// Use the robust Action method to get categories
 	catResp, httpCode, contentType, err := client.Action(c.ProxyConfig, "get_live_categories", url.Values{})
 	if err != nil {
-		utils.DebugLog("Failed to get live categories: %v", err)
+		utils.DebugLog("Failed to get live categories: %s", utils.ErrForLog(err))
 		return nil, utils.PrintErrorAndReturn(err)
 	}
 
@@ -83,7 +83,7 @@ func (c *Config) xtreamGenerateM3u(ctx *gin.Context, extension string) (*m3u.Pla
 		utils.DebugLog("Requesting streams for category %s...", categoryID)
 		liveResp, httpCode, contentType, err := client.Action(c.ProxyConfig, "get_live_streams", url.Values{"category_id": {categoryID}})
 		if err != nil {
-			utils.DebugLog("Failed to get live streams for category %s: %v", categoryID, err)
+			utils.DebugLog("Failed to get live streams for category %s: %s", categoryID, utils.ErrForLog(err))
 			return nil, utils.PrintErrorAndReturn(err)
 		}
 

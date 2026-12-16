@@ -282,3 +282,64 @@ func TestErrForLog_nestedURLErrors(t *testing.T) {
 		t.Errorf("ErrForLog residual = %q leaks credentials", got)
 	}
 }
+
+// ---- PrintErrorAndReturn ----
+
+// captureStderr runs fn with os.Stderr redirected to a pipe and returns what
+// was written.
+func captureStderr(t *testing.T, fn func()) string {
+	t.Helper()
+	old := os.Stderr
+	r, w, err := os.Pipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	os.Stderr = w
+	defer func() { os.Stderr = old }()
+
+	done := make(chan string)
+	go func() {
+		buf := make([]byte, 4096)
+		n, _ := r.Read(buf)
+		done <- string(buf[:n])
+	}()
+
+	fn()
+	_ = w.Close()
+	os.Stderr = old
+	return <-done
+}
+
+func TestPrintErrorAndReturn_sanitizesPrintedForm(t *testing.T) {
+	t.Setenv("LOG_ERROR_DETAIL_LEVEL", "simple")
+
+	// Nested *url.Error: both layers carry credentialed URLs.
+	inner := &url.Error{Op: "Get", URL: "http://upstream.test/live/produser42/pr0vPass!/123.ts", Err: errors.New("dial tcp: refused")}
+	outer := &url.Error{Op: "Get", URL: "http://upstream.test/player_api.php?username=produser42&password=pr0vPass!", Err: inner}
+
+	var returned error
+	printed := captureStderr(t, func() {
+		returned = PrintErrorAndReturn(outer)
+	})
+
+	// The printed form must not leak credentials.
+	for _, s := range []string{"produser42", "pr0vPass!"} {
+		if contains(printed, s) {
+			t.Errorf("printed form %q leaks %q", printed, s)
+		}
+	}
+
+	// The returned error must remain intact for callers (full detail preserved).
+	if returned == nil {
+		t.Fatal("PrintErrorAndReturn returned nil")
+	}
+	if !contains(returned.Error(), "produser42") {
+		t.Errorf("returned error lost original detail: %q", returned.Error())
+	}
+}
+
+func TestPrintErrorAndReturn_nilError(t *testing.T) {
+	if got := PrintErrorAndReturn(nil); got != nil {
+		t.Errorf("PrintErrorAndReturn(nil) = %v, want nil", got)
+	}
+}
