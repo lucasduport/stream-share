@@ -200,6 +200,12 @@ It supports:
 		// was given, so the URL builder can tell "not specified" from an explicit
 		// port and pick the right public port itself (see AdvertisedHTTPPort).
 
+		// Fail closed on authentication configuration before anything starts:
+		// missing/empty local credentials or the known default pair abort startup.
+		if err := conf.ValidateAuth(); err != nil {
+			log.Fatal(err)
+		}
+
 		// Initialize and start the server
 		server, err := server.NewServer(conf)
 		if err != nil {
@@ -270,9 +276,13 @@ func init() {
 	}
 	rootCmd.Flags().Bool("filter-exclude-adult", false, "Catalogue filter: drop entries the provider flags as adult (Xtream is_adult)")
 
-	// Authentication configuration
-	rootCmd.Flags().String("auth-user", "usertest", "Username for basic authentication when LDAP is not enabled")
-	rootCmd.Flags().String("auth-password", "passwordtest", "Password for basic authentication when LDAP is not enabled")
+	// Authentication configuration. No defaults: when LDAP is disabled both
+	// must be set explicitly (startup refuses empty values and the old
+	// usertest/passwordtest pair — see config.ValidateAuth), so an unset or
+	// empty environment variable can never silently fall back to known
+	// credentials.
+	rootCmd.Flags().String("auth-user", "", "Username for basic authentication when LDAP is not enabled (required unless LDAP is enabled)")
+	rootCmd.Flags().String("auth-password", "", "Password for basic authentication when LDAP is not enabled (required unless LDAP is enabled)")
 
 	// Xtream API configuration
 	rootCmd.Flags().String("xtream-user", "", "Username for accessing the upstream Xtream API")
