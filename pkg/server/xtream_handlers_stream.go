@@ -86,8 +86,8 @@ func (c *Config) xtreamApiGet(ctx *gin.Context) {
 // viewer the multiplexed path applies full back-pressure and behaves like a
 // direct proxy; additional viewers reuse the same upstream connection.
 func (c *Config) xtreamStream(ctx *gin.Context, oriURL *url.URL) {
-	utils.DebugLog("-> Xtream streaming request: %s", ctx.Request.URL.Path)
-	utils.DebugLog("-> Proxying to Xtream upstream: %s", oriURL.String())
+	utils.DebugLog("-> Xtream streaming request: %s", c.redactRequestURI(ctx.Request.URL, ctx.FullPath()))
+	utils.DebugLog("-> Proxying to Xtream upstream: %s", c.redactRequestURI(oriURL, ""))
 	c.multiplexedStream(ctx, oriURL)
 }
 
@@ -415,7 +415,7 @@ func (c *Config) streamVODWithCache(ctx *gin.Context, basePath, defaultExt strin
 		_ = ctx.AbortWithError(http.StatusInternalServerError, utils.PrintErrorAndReturn(err))
 		return
 	}
-	utils.DebugLog("VOD %s streaming request - proxying to upstream: %s", basePath, rpURL.String())
+	utils.DebugLog("VOD %s streaming request - proxying to upstream: %s", basePath, c.redactRequestURI(rpURL, ""))
 	c.stream(ctx, rpURL)
 }
 
@@ -433,10 +433,10 @@ func (c *Config) xtreamProxyCredentialsStreamHandler(ctx *gin.Context) {
 	if c.rejectFilteredLive(ctx, id) {
 		return
 	}
-	utils.DebugLog("Direct stream request with proxy credentials: username=%s, id=%s", ctx.Param("username"), id)
+	utils.DebugLog("Direct stream request with proxy credentials: username=%s, id=%s", utils.MaskString(ctx.Param("username")), id)
 	rpURL, err := url.Parse(fmt.Sprintf("%s/%s/%s/%s", c.XtreamBaseURL, c.XtreamUser, c.XtreamPassword, id))
 	if err != nil {
-		utils.ErrorLog("Failed to parse upstream URL: %v", err)
+		utils.ErrorLog("Failed to parse upstream URL: %s", utils.ErrForLog(err))
 		ctx.AbortWithStatus(500)
 		return
 	}
@@ -448,10 +448,10 @@ func (c *Config) xtreamProxyCredentialsLiveStreamHandler(ctx *gin.Context) {
 	if c.rejectFilteredLive(ctx, id) {
 		return
 	}
-	utils.DebugLog("Direct live stream request with proxy credentials: username=%s, id=%s", ctx.Param("username"), id)
+	utils.DebugLog("Direct live stream request with proxy credentials: username=%s, id=%s", utils.MaskString(ctx.Param("username")), id)
 	rpURL, err := url.Parse(fmt.Sprintf("%s/live/%s/%s/%s", c.XtreamBaseURL, c.XtreamUser, c.XtreamPassword, id))
 	if err != nil {
-		utils.ErrorLog("Failed to parse upstream URL: %v", err)
+		utils.ErrorLog("Failed to parse upstream URL: %s", utils.ErrForLog(err))
 		ctx.AbortWithStatus(500)
 		return
 	}

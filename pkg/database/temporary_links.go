@@ -39,7 +39,7 @@ func IsUniqueViolation(err error) bool {
 
 // CreateTemporaryLink generates a new temporary download link
 func (m *DBManager) CreateTemporaryLink(token, username, url, streamID, title string, expirationTime time.Time) error {
-	utils.DebugLog("Database: Creating temporary link - token: %s, user: %s, expires: %v", token, username, expirationTime)
+	utils.DebugLog("Database: Creating temporary link - token: %s, user: %s, expires: %v", utils.MaskString(token), utils.MaskString(username), expirationTime)
 	if m == nil || m.db == nil {
 		return fmt.Errorf("database not initialized")
 	}
@@ -58,7 +58,7 @@ func (m *DBManager) CreateTemporaryLink(token, username, url, streamID, title st
 
 // GetTemporaryLink retrieves a temporary link by token
 func (m *DBManager) GetTemporaryLink(token string) (*types.TemporaryLink, error) {
-	utils.DebugLog("Database: Getting temporary link for token %s", token)
+	utils.DebugLog("Database: Getting temporary link for token %s", utils.MaskString(token))
 	if m == nil || m.db == nil {
 		return nil, fmt.Errorf("database not initialized")
 	}

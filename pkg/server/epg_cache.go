@@ -155,7 +155,7 @@ func (c *Config) startEPGRefresh() *epgFetch {
 		epgLastErr = f.err
 		if f.err != nil {
 			epgFailedAt = time.Now()
-			utils.WarnLog("XMLTV guide download failed (next attempt in %v): %v", epgFailBackoff, f.err)
+			utils.WarnLog("XMLTV guide download failed (next attempt in %v): %s", epgFailBackoff, utils.ErrForLog(f.err))
 		}
 		epgMu.Unlock()
 		close(f.done)

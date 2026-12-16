@@ -184,8 +184,8 @@ func fetchCatalogEntry(key string, force bool, fetchFn func() (interface{}, erro
 		return e, false, nil
 	}
 	if prev != nil {
-		utils.WarnLog("Catalog %s: refresh failed, serving last good copy from %s ago: %v",
-			catalogKeyLabel(key), time.Since(prev.fetchedAt).Round(time.Second), err)
+		utils.WarnLog("Catalog %s: refresh failed, serving last good copy from %s ago: %s",
+			catalogKeyLabel(key), time.Since(prev.fetchedAt).Round(time.Second), utils.ErrForLog(err))
 		return prev, true, nil
 	}
 	return nil, false, err
@@ -204,7 +204,7 @@ func startCatalogRefresh(key string, fetchFn func() (interface{}, error)) {
 	catalogInFlightMu.Unlock()
 	go func() {
 		if _, err := leadCatalogFetch(key, f, fetchFn); err != nil {
-			utils.WarnLog("Catalog %s: background refresh failed, keeping last good copy: %v", catalogKeyLabel(key), err)
+			utils.WarnLog("Catalog %s: background refresh failed, keeping last good copy: %s", catalogKeyLabel(key), utils.ErrForLog(err))
 		}
 	}()
 }

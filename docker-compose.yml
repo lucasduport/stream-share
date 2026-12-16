@@ -29,6 +29,7 @@ services:
       HOSTNAME: ""                     # Hostname to use in URLs
       REVERSE_PROXY_ENABLED: "true"            # Whether behind a reverse proxy (for correct URL generation)
       PUBLIC_BASE_URL: ""              # Base URL for public-facing links, e.g. https://my.domain.com/stream-share (overrides REVERSE_PROXY_ENABLED heuristics)
+      CORS_ALLOWED_ORIGINS: ""         # Comma-separated exact browser origins allowed cross-origin (CORS) access, e.g. "https://dashboard.example.com" — empty (default) denies all cross-origin browser requests; IPTV players are unaffected. An external browser dashboard MUST set its exact origin here.
       GIN_MODE: "release"              # Gin mode (debug or release) - read by Gin automatically if set
       HTTPS_ENABLED: "1"                       # Use HTTPS in generated URLs
       CUSTOM_ENDPOINT: ""              # Custom endpoint path
@@ -45,7 +46,7 @@ services:
       AUTH_PASSWORD: ""                     # Password for basic auth
       
       # Debug options
-      LOG_DEBUG_ENABLED: "true"            # Enable debug logging
+      LOG_DEBUG_ENABLED: "false"           # Enable debug logging (off by default: debug logs are verbose; credentials in URLs are masked, but keep it off unless troubleshooting)
 
       # LDAP Authentication
       LDAP_ENABLED: "true"             # Enable LDAP authentication
@@ -68,7 +69,7 @@ services:
       DB_PORT: "5432"                  # Postgres port
       DB_NAME: "iptvproxy"             # Postgres database name
       DB_USER: "iptvproxy"             # Postgres username
-      DB_PASSWORD: "iptvproxypass"     # Postgres password
+      DB_PASSWORD: "${DB_PASSWORD:?Set DB_PASSWORD in the environment or in a .env file next to this compose file — no default is provided}"     # Postgres password (required; choose a strong unique value)
 
       # Discord Bot Configuration
       DISCORD_BOT_TOKEN: ""            # Discord bot token
@@ -117,7 +118,7 @@ services:
       # the meaning falls back to the standard HTTP text. Applied at startup.
       #   {"403": {"message": "Check your subscription."},
       #    "456": {"meaning": "Connection limit", "message": "All slots in use."}}
-      # ERROR_SLATE_MESSAGES_FILE: "/root/error-messages.json"
+      # ERROR_SLATE_MESSAGES_FILE: "/home/appuser/error-messages.json"
       # Rendered slate clips are cached on disk (in <root>/slate) and reused. They
       # are pruned when not modified within this many hours; regenerated on demand.
       # 0 uses the default (168 = 7 days); a negative value disables pruning.
@@ -139,8 +140,8 @@ services:
       CATCHUP_PAUSE_GRACE_MINUTES: "5" # Minutes to keep recording after the last viewer leaves, so a paused channel can resume via timeshift without a gap (channel switches bypass this)
 
     volumes:
-      - ss_config:/root     # Persistent configuration storage (config, state)
-      - ss_cache:/cache     # Cache storage — VOD (/cache/vod) and catchup buffers (/cache/catchup)
+      - ss_config:/home/appuser  # Persistent configuration storage (config, state) — non-root home
+      - ss_cache:/cache          # Cache storage — VOD (/cache/vod) and catchup buffers (/cache/catchup)
 
     depends_on:
       - db
@@ -153,7 +154,7 @@ services:
     environment:
       POSTGRES_DB: iptvproxy
       POSTGRES_USER: iptvproxy
-      POSTGRES_PASSWORD: iptvproxypass
+      POSTGRES_PASSWORD: "${DB_PASSWORD:?Set DB_PASSWORD in the environment or in a .env file next to this compose file — no default is provided}"
       PGDATA: /var/lib/postgresql/data/pgdata
     volumes:
       - postgres_data:/var/lib/postgresql/data

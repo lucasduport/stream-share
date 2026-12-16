@@ -63,3 +63,58 @@ func TestClientIPFromTrustedProxy(t *testing.T) {
 		}
 	}
 }
+
+// ---- CORS allowlist (fail-closed cross-origin policy) ----
+
+// corsProbe runs one request through the CORS middleware.
+func corsProbe(t *testing.T, origins, method, origin string) (int, string) {
+	t.Helper()
+	gin.SetMode(gin.TestMode)
+	c := &Config{ProxyConfig: &config.ProxyConfig{CorsAllowedOrigins: origins}}
+	r := gin.New()
+	r.Use(c.corsMiddleware())
+	r.GET("/x", func(ctx *gin.Context) { ctx.Status(http.StatusOK) })
+	req := httptest.NewRequest(method, "/x", nil)
+	if origin != "" {
+		req.Header.Set("Origin", origin)
+	}
+	if method == http.MethodOptions {
+		req.Header.Set("Access-Control-Request-Method", "GET")
+	}
+	w := httptest.NewRecorder()
+	r.ServeHTTP(w, req)
+	return w.Code, w.Header().Get("Access-Control-Allow-Origin")
+}
+
+func TestCORSFailClosed(t *testing.T) {
+	for _, tc := range []struct {
+		name    string
+		origins string
+		method  string
+		origin  string
+		want    int
+	}{
+		{"default denies cross-origin GET", "", http.MethodGet, "https://evil.example.com", http.StatusForbidden},
+		{"default denies preflight", "", http.MethodOptions, "https://evil.example.com", http.StatusForbidden},
+		{"no Origin header passes (IPTV players)", "", http.MethodGet, "", http.StatusOK},
+		{"same-host origin passes", "", http.MethodGet, "http://example.com", http.StatusOK},
+		{"allowlisted origin passes", "https://dashboard.example.com", http.MethodGet, "https://dashboard.example.com", http.StatusOK},
+		{"allowlisted preflight passes", "https://dashboard.example.com", http.MethodOptions, "https://dashboard.example.com", http.StatusNoContent},
+		{"other origin denied", "https://dashboard.example.com", http.MethodGet, "https://evil.example.com", http.StatusForbidden},
+		{"suffix trick denied", "https://dashboard.example.com", http.MethodGet, "https://dashboard.example.com.evil.com", http.StatusForbidden},
+		{"invalid entry ignored, fails closed", "dashboard.example.com", http.MethodGet, "https://dashboard.example.com", http.StatusForbidden},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			code, acao := corsProbe(t, tc.origins, tc.method, tc.origin)
+			if code != tc.want {
+				t.Fatalf("got status %d, want %d", code, tc.want)
+			}
+			if (tc.want == http.StatusOK || tc.want == http.StatusNoContent) && tc.origin != "" && tc.origin != "http://example.com" && acao != tc.origin {
+				t.Fatalf("got ACAO %q, want %q", acao, tc.origin)
+			}
+			if tc.want == http.StatusForbidden && acao != "" {
+				t.Fatalf("denied request got ACAO header %q", acao)
+			}
+		})
+	}
+}

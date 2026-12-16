@@ -19,10 +19,9 @@
 package server
 
 import (
-	"bytes"
 	"crypto/subtle"
+	"errors"
 	"fmt"
-	"io"
 	"log"
 	"net/http"
 	"net/url"
@@ -78,95 +77,76 @@ func (c *Config) apiKeyAuth() gin.HandlerFunc {
 			})
 			return
 		}
-		utils.DebugLog("API authentication successful for endpoint: %s", ctx.Request.URL.Path)
+		utils.DebugLog("API authentication successful for endpoint: %s", c.redactRequestURI(ctx.Request.URL, ctx.FullPath()))
 		ctx.Next()
 	}
 }
 
-// authRequest represents credentials supplied via form/query params
-// for endpoints using GET/POST with standard query binding.
-type authRequest struct {
-	Username string `form:"username" binding:"required"`
-	Password string `form:"password" binding:"required"`
+// errMissingCredentials marks a viewer request without a username or password.
+var errMissingCredentials = errors.New("missing username or password")
+
+// requireCredentials extracts the username/password pair from parsed parameters,
+// aborting with 400 when either is missing.
+func requireCredentials(ctx *gin.Context, q url.Values) (string, string, bool) {
+	username, password := q.Get("username"), q.Get("password")
+	if username == "" || password == "" {
+		_ = ctx.AbortWithError(http.StatusBadRequest, errMissingCredentials)
+		return "", "", false
+	}
+	return username, password, true
 }
 
-// authenticate validates form/query credentials using LDAP (if enabled) or
-// local credentials. Used for GET/POST endpoints.
-func (c *Config) authenticate(ctx *gin.Context) {
-	utils.DebugLog("-> Incoming URL: %s", ctx.Request.URL)
-	var authReq authRequest
-	if err := ctx.Bind(&authReq); err != nil {
-		utils.DebugLog("Bind error: %v", err)
-		_ = ctx.AbortWithError(http.StatusBadRequest, err)
-		return
-	}
-
-	// Only use LDAP authentication to validate client access
+// checkCredentials validates a username/password pair against LDAP when enabled,
+// otherwise against the local credentials in constant time.
+func (c *Config) checkCredentials(username, password string) bool {
 	if c.LDAPEnabled {
-		utils.DebugLog("LDAP authentication enabled for user: %s", authReq.Username)
-		ok := c.ldapAuthenticateCached(authReq.Username, authReq.Password)
-		if !ok {
-			utils.DebugLog("LDAP authentication failed for user: %s", authReq.Username)
-			ctx.AbortWithStatus(http.StatusUnauthorized)
-			return
-		}
-		utils.DebugLog("LDAP authentication succeeded for user: %s", authReq.Username)
+		ok := c.ldapAuthenticateCached(username, password)
+		utils.DebugLog("LDAP authentication for user %s: %v", utils.MaskString(username), ok)
+		return ok
+	}
+	userMatch := subtle.ConstantTimeCompare([]byte(c.User.String()), []byte(username))
+	passMatch := subtle.ConstantTimeCompare([]byte(c.Password.String()), []byte(password))
+	return userMatch&passMatch == 1
+}
+
+// authenticate validates viewer credentials from the query string or a POST
+// body, replacing the former ctx.Bind with viewerForm's bounded parsing.
+func (c *Config) authenticate(ctx *gin.Context) {
+	utils.DebugLog("-> Incoming URL: %s", c.redactRequestURI(ctx.Request.URL, ctx.FullPath()))
+	q, ok := viewerForm(ctx)
+	if !ok {
 		return
 	}
-
-	// If LDAP is not enabled, fallback to local credentials
-	utils.DebugLog("Local authentication for user: %s", authReq.Username)
-	userMatch := subtle.ConstantTimeCompare([]byte(c.User.String()), []byte(authReq.Username))
-	passMatch := subtle.ConstantTimeCompare([]byte(c.Password.String()), []byte(authReq.Password))
-	if userMatch&passMatch != 1 {
-		utils.DebugLog("Local authentication failed for user: %s", authReq.Username)
+	username, password, ok := requireCredentials(ctx, q)
+	if !ok {
+		return
+	}
+	if !c.checkCredentials(username, password) {
+		utils.DebugLog("Authentication failed for user: %s", utils.MaskString(username))
 		ctx.AbortWithStatus(http.StatusUnauthorized)
 	}
 }
 
-// appAuthenticate validates credentials for application/x-www-form-urlencoded
-// bodies (player_api POST). It replays the body to allow downstream reading.
+// appAuthenticate validates player_api.php POST credentials from the body
+// alone, as before, and stores the bounded parameters for xtreamPlayerAPIPOST
+// so the body is read once, not replayed.
 func (c *Config) appAuthenticate(ctx *gin.Context) {
-	utils.DebugLog("-> Incoming URL: %s", ctx.Request.URL)
-
-	contents, err := io.ReadAll(ctx.Request.Body)
-	if err != nil {
-		ctx.AbortWithError(http.StatusInternalServerError, err) // nolint: errcheck
+	utils.DebugLog("-> Incoming URL: %s", c.redactRequestURI(ctx.Request.URL, ctx.FullPath()))
+	q, ok := playerAPIBody(ctx)
+	if !ok {
 		return
 	}
-
-	q, err := url.ParseQuery(string(contents))
-	if err != nil {
-		ctx.AbortWithError(http.StatusInternalServerError, err) // nolint: errcheck
-		return
-	}
-	if len(q["username"]) == 0 || len(q["password"]) == 0 {
-		ctx.AbortWithError(http.StatusBadRequest, fmt.Errorf("bad body url query parameters")) // nolint: errcheck
+	username, password, ok := requireCredentials(ctx, q)
+	if !ok {
 		return
 	}
 	log.Printf("[stream-share] %v | %s |App Auth\n", time.Now().Format("2006/01/02 - 15:04:05"), ctx.ClientIP())
-
-	// Use LDAP authentication if enabled
-	if c.LDAPEnabled {
-		utils.DebugLog("LDAP app authentication for user: %s", q["username"][0])
-		ok := c.ldapAuthenticateCached(q["username"][0], q["password"][0])
-		if !ok {
-			utils.DebugLog("LDAP app authentication failed for user: %s", q["username"][0])
-			ctx.AbortWithStatus(http.StatusUnauthorized)
-			return
-		}
-		utils.DebugLog("LDAP app authentication succeeded for user: %s", q["username"][0])
-	} else {
-		userMatch := subtle.ConstantTimeCompare([]byte(c.User.String()), []byte(q["username"][0]))
-		passMatch := subtle.ConstantTimeCompare([]byte(c.Password.String()), []byte(q["password"][0]))
-		if userMatch&passMatch != 1 {
-			utils.DebugLog("Local app authentication failed for user: %s", q["username"][0])
-			ctx.AbortWithStatus(http.StatusUnauthorized)
-			return
-		}
+	if !c.checkCredentials(username, password) {
+		utils.DebugLog("App authentication failed for user: %s", utils.MaskString(username))
+		ctx.AbortWithStatus(http.StatusUnauthorized)
+		return
 	}
-
-	ctx.Request.Body = io.NopCloser(bytes.NewReader(contents))
+	ctx.Set(playerAPIFormKey, q)
 }
 
 // ldapAuthenticate binds with an optional service account, finds the user DN,
@@ -192,7 +172,7 @@ func ldapAuthenticate(server, baseDN, bindDN, bindPassword, userAttr, groupAttr,
 
 	// Search for user DN
 	filter := fmt.Sprintf("(%s=%s)", userAttr, ldap.EscapeFilter(username))
-	utils.DebugLog("LDAP search: baseDN=%s, filter=%s", baseDN, filter)
+	utils.DebugLog("LDAP search: baseDN=%s", baseDN)
 	searchRequest := ldap.NewSearchRequest(
 		baseDN,
 		ldap.ScopeWholeSubtree, ldap.NeverDerefAliases, 1, 0, false,
@@ -206,11 +186,11 @@ func ldapAuthenticate(server, baseDN, bindDN, bindPassword, userAttr, groupAttr,
 		return false
 	}
 	if len(sr.Entries) == 0 {
-		utils.DebugLog("LDAP search: no entries found for user: %s", username)
+		utils.DebugLog("LDAP search: no entries found for user: %s", utils.MaskString(username))
 		return false
 	}
 	userDN := sr.Entries[0].DN
-	utils.DebugLog("LDAP user DN found: %s", userDN)
+	utils.DebugLog("LDAP user DN found: %s", utils.MaskString(userDN))
 
 	// Check group membership if requiredGroup is specified
 	if requiredGroup != "" && groupAttr != "" {
@@ -225,19 +205,19 @@ func ldapAuthenticate(server, baseDN, bindDN, bindPassword, userAttr, groupAttr,
 			}
 		}
 		if !hasGroup {
-			utils.DebugLog("LDAP user %s is not a member of required group: %s", username, requiredGroup)
+			utils.DebugLog("LDAP user %s is not a member of required group: %s", utils.MaskString(username), requiredGroup)
 			return false
 		}
-		utils.DebugLog("LDAP user %s is a member of required group: %s", username, requiredGroup)
+		utils.DebugLog("LDAP user %s is a member of required group: %s", utils.MaskString(username), requiredGroup)
 	}
 
 	// Try to bind as user
-	utils.DebugLog("LDAP user bind attempt: DN=%s", userDN)
+	utils.DebugLog("LDAP user bind attempt: DN=%s", utils.MaskString(userDN))
 	if err := l.Bind(userDN, password); err != nil {
 		utils.DebugLog("LDAP user bind error: %v", err)
 		return false
 	}
-	utils.DebugLog("LDAP user bind succeeded for user: %s", username)
+	utils.DebugLog("LDAP user bind succeeded for user: %s", utils.MaskString(username))
 	return true
 }
 

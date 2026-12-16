@@ -20,8 +20,10 @@ package utils
 
 import (
 	"crypto/rand"
+	"encoding/base64"
 	"fmt"
 	"net"
+	"net/url"
 	"strconv"
 	"strings"
 	"time"
@@ -39,32 +41,57 @@ func MaskString(s string) string {
 	}
 }
 
-// MaskURL masks sensitive parts of URLs for logging: the user/pass path
-// segments of stream URLs (http://host/path/user/pass/id) and the username and
-// password query parameters of API URLs (get.php?username=...&password=...).
+// MaskURL masks sensitive parts of URLs for logging: user/pass path segments
+// of stream URLs, query credentials (via MaskQuery) and userinfo.
 func MaskURL(urlStr string) string {
 	query := ""
 	if i := strings.IndexByte(urlStr, '?'); i >= 0 {
 		urlStr, query = urlStr[:i], urlStr[i+1:]
 	}
 	parts := strings.Split(urlStr, "/")
+	// Stream URLs carry the username and password as the two path segments
+	// just before the stream id; mask them at the classic fixed positions and
+	// counted from the end so base-path prefixes cannot shift them out of the
+	// mask (over-masking is safe; leaking is not).
+	mask := map[int]bool{}
 	if len(parts) >= 7 {
-		// For URLs like http://host/path/user/pass/id
-		parts[5] = MaskString(parts[5]) // Password
-		parts[4] = MaskString(parts[4]) // Username
+		mask[4], mask[5] = true, true
+	}
+	if len(parts) >= 6 {
+		mask[len(parts)-3], mask[len(parts)-2] = true, true
+	}
+	for i := range mask {
+		parts[i] = MaskString(parts[i])
+	}
+	if len(parts) >= 3 && strings.HasSuffix(parts[0], ":") {
+		if at := strings.LastIndex(parts[2], "@"); at >= 0 {
+			parts[2] = "***@" + parts[2][at+1:] // userinfo has no logging value
+		}
 	}
 	out := strings.Join(parts, "/")
 	if query == "" {
 		return out
 	}
-	params := strings.Split(query, "&")
-	for i, kv := range params {
+	return out + "?" + MaskQuery(query)
+}
+
+// MaskQuery masks the username/password parameters of a raw query string.
+// Keys are decoded once (as net/url decodes them for authentication) before
+// comparing, so encoded spellings cannot bypass the mask; undecodable keys
+// fail closed.
+func MaskQuery(rawQuery string) string {
+	parts := strings.Split(rawQuery, "&")
+	for i, kv := range parts {
 		k, _, _ := strings.Cut(kv, "=")
-		if k == "username" || k == "password" {
-			params[i] = k + "=***"
+		d, err := url.QueryUnescape(k)
+		switch {
+		case err != nil:
+			parts[i] = "***"
+		case d == "username" || d == "password":
+			parts[i] = k + "=***"
 		}
 	}
-	return out + "?" + strings.Join(params, "&")
+	return strings.Join(parts, "&")
 }
 
 // NormalizeHostname sanitizes an operator-supplied hostname so it can be safely
@@ -154,23 +181,37 @@ func HumanBytes(b int64) string {
 	return fmt.Sprintf("%.1f %s", float64(b)/float64(div), pre[exp])
 }
 
-// tokenAlphabet is the base62 alphabet used for short tokens: 0-9, A-Z, a-z.
-// Eight characters over this alphabet give ~47 bits of entropy, far fewer
-// collisions than a hex token of the same length while staying remote-friendly.
-const tokenAlphabet = "0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz"
-
-// GenerateShortToken returns a cryptographically-random token of the given
-// length over the base62 tokenAlphabet. A non-positive length defaults to 8.
-func GenerateShortToken(length int) (string, error) {
-	if length <= 0 {
-		length = 8
-	}
-	buf := make([]byte, length)
-	if _, err := rand.Read(buf); err != nil {
+// GenerateToken returns a cryptographically random 128-bit URL-safe token:
+// 16 bytes from crypto/rand encoded as unpadded base64url, always 22
+// characters. Encoding whole bytes (instead of mapping bytes onto an alphabet
+// with modulo, which is biased) keeps the output unbiased, and 128 bits make
+// collisions negligible. It is the canonical generator for temporary-link
+// and live-share tokens.
+func GenerateToken() (string, error) {
+	b := make([]byte, 16)
+	if _, err := rand.Read(b); err != nil {
 		return "", err
 	}
-	for i, c := range buf {
-		buf[i] = tokenAlphabet[int(c)%len(tokenAlphabet)]
+	return base64.RawURLEncoding.EncodeToString(b), nil
+}
+
+// IsLegacyShortToken reports whether token has the legacy temporary-link
+// shape: exactly eight base62 characters (0-9, A-Z, a-z), the format used
+// before 128-bit tokens. GetTemporaryLink rejects such tokens outright, so old
+// short links stop resolving immediately. New tokens are always 22 base64url
+// characters and never match; live-share tokens share that format and are
+// likewise unaffected.
+func IsLegacyShortToken(token string) bool {
+	if len(token) != 8 {
+		return false
 	}
-	return string(buf), nil
+	for i := 0; i < len(token); i++ {
+		switch c := token[i]; {
+		case '0' <= c && c <= '9', 'A' <= c && c <= 'Z', 'a' <= c && c <= 'z':
+			// base62 character: keep checking
+		default:
+			return false
+		}
+	}
+	return true
 }
