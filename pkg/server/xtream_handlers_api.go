@@ -134,7 +134,7 @@ func (c *Config) startGetPHPRefresh(cacheKey, rawURL string, hasCopy bool) *getP
 			utils.DebugLog("Cached stream-rewritten Xtream M3U at %s (%d tracks)", dest, tracks)
 			c.shareGetPHPAsVODM3U(rawURL, dest)
 		} else {
-			utils.WarnLog("get.php refresh failed: %v", err)
+			utils.WarnLog("get.php refresh failed: %s", utils.ErrForLog(err))
 		}
 		getPHPMu.Lock()
 		delete(getPHPInFlight, cacheKey)
@@ -512,7 +512,7 @@ func (c *Config) harvestChannelNames(resp interface{}) int {
 func (c *Config) warmChannelNameIndex() {
 	resp, err := c.getCachedLiveStreamsCatalog()
 	if err != nil {
-		utils.WarnLog("Channel name warm-up: get_live_streams failed: %v", err)
+		utils.WarnLog("Channel name warm-up: get_live_streams failed: %s", utils.ErrForLog(err))
 		return
 	}
 	if n := c.harvestChannelNames(xtreamapi.ProcessResponse(resp)); n > 0 {
