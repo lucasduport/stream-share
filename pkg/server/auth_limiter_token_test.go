@@ -23,13 +23,14 @@ func apiGet(r *gin.Engine, target, remote, key string) *httptest.ResponseRecorde
 	return do(r, req)
 }
 
+// apiEngine wires the REAL production internal-API chain (setupInternalAPI:
+// failLimit("api") -> apiKeyAuth -> handlers, in api.go) so broken or missing
+// api.go wiring cannot pass these tests. Only the nil-safe /api/internal/ping
+// handler is exercised; the other registered handlers need a live database.
 func apiEngine(t *testing.T, c *Config) *gin.Engine {
 	t.Helper()
 	r := newEngine(t, c)
-	api := r.Group("/api/internal")
-	api.Use(c.failLimit("api", false))
-	api.Use(c.apiKeyAuth())
-	api.GET("/status", func(ctx *gin.Context) { ctx.Status(http.StatusOK) })
+	c.setupInternalAPI(r)
 	return r
 }
 
@@ -41,12 +42,12 @@ func TestFailLimitAPI(t *testing.T) {
 	r := apiEngine(t, c)
 	remote := "192.0.2.50:5000"
 	for i := 0; i < authFailIPThreshold; i++ {
-		expect(t, apiGet(r, "/api/internal/status", remote, "wrong"), http.StatusUnauthorized, "api attempt")
+		expect(t, apiGet(r, "/api/internal/ping", remote, "wrong"), http.StatusUnauthorized, "api attempt")
 	}
-	expect(t, apiGet(r, "/api/internal/status", remote, "wrong"), http.StatusTooManyRequests, "api after threshold")
+	expect(t, apiGet(r, "/api/internal/ping", remote, "wrong"), http.StatusTooManyRequests, "api after threshold")
 	// Blocked clients are rejected before the key check, even with a valid key.
-	expect(t, apiGet(r, "/api/internal/status", remote, "test-key"), http.StatusTooManyRequests, "blocked with valid key")
-	expect(t, apiGet(r, "/api/internal/status", "192.0.2.51:5000", "test-key"), http.StatusOK, "valid key, other client")
+	expect(t, apiGet(r, "/api/internal/ping", remote, "test-key"), http.StatusTooManyRequests, "blocked with valid key")
+	expect(t, apiGet(r, "/api/internal/ping", "192.0.2.51:5000", "test-key"), http.StatusOK, "valid key, other client")
 }
 
 func TestFailLimitClassIsolation(t *testing.T) {
@@ -68,11 +69,11 @@ func TestFailLimitClassIsolation(t *testing.T) {
 	// viewer vs api: an api success must not reset a viewer block...
 	x := "192.0.2.70:5000"
 	expect(t, failN(r, bad, x, "", authFailIPThreshold-1), http.StatusUnauthorized, "viewer failures")
-	expect(t, apiGet(r, "/api/internal/status", x, "test-key"), http.StatusOK, "api success")
+	expect(t, apiGet(r, "/api/internal/ping", x, "test-key"), http.StatusOK, "api success")
 	expect(t, get(r, bad, x, ""), http.StatusUnauthorized, "10th viewer failure")
 	expect(t, get(r, bad, x, ""), http.StatusTooManyRequests, "viewer block survives api success")
 	// ...and a viewer block must not affect the api class.
-	expect(t, apiGet(r, "/api/internal/status", x, "wrong"), http.StatusUnauthorized, "api unaffected by viewer block")
+	expect(t, apiGet(r, "/api/internal/ping", x, "wrong"), http.StatusUnauthorized, "api unaffected by viewer block")
 
 	// viewer vs token: a token success must not reset a viewer block...
 	y := "192.0.2.71:5000"
@@ -85,6 +86,20 @@ func TestFailLimitClassIsolation(t *testing.T) {
 	expect(t, failN(r, "/share/nope", z, "", authFailIPThreshold), http.StatusNotFound, "token failures")
 	expect(t, get(r, "/share/nope", z, ""), http.StatusTooManyRequests, "token blocked")
 	expect(t, get(r, bad, z, ""), http.StatusUnauthorized, "viewer unaffected by token block")
+
+	// api vs token: an api success must not reset a token block...
+	w := "192.0.2.73:5000"
+	expect(t, failN(r, "/share/nope", w, "", authFailIPThreshold-1), http.StatusNotFound, "token failures 2")
+	expect(t, apiGet(r, "/api/internal/ping", w, "test-key"), http.StatusOK, "api success 2")
+	expect(t, get(r, "/share/nope", w, ""), http.StatusNotFound, "10th token failure")
+	expect(t, get(r, "/share/nope", w, ""), http.StatusTooManyRequests, "token block survives api success")
+	// ...and a token block must not affect the api class, in either direction:
+	// neither the error path nor valid-key access may be throttled by it.
+	v := "192.0.2.74:5000"
+	expect(t, failN(r, "/share/nope", v, "", authFailIPThreshold), http.StatusNotFound, "token failures 3")
+	expect(t, get(r, "/share/nope", v, ""), http.StatusTooManyRequests, "token blocked 2")
+	expect(t, apiGet(r, "/api/internal/ping", v, "wrong"), http.StatusUnauthorized, "api error unaffected by token block")
+	expect(t, apiGet(r, "/api/internal/ping", v, "test-key"), http.StatusOK, "api valid key unaffected by token block")
 }
 
 func shareEngine(t *testing.T, c *Config) *gin.Engine {
@@ -192,5 +207,31 @@ func TestFailLimitTemporaryToken(t *testing.T) {
 	remoteOk := "192.0.2.61:5000"
 	for i := 0; i < 2*authFailIPThreshold; i++ {
 		expect(t, get(r, "/download/"+token, remoteOk, ""), http.StatusOK, "valid temp token")
+	}
+
+	// A valid temporary token whose upstream later answers 404 or 410 is
+	// still a validated credential: markAuthResult(true) was recorded at
+	// GetTemporaryLink success, so the downstream status is ignored and the
+	// responses must never become 429, however many requests are made.
+	missing := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusNotFound)
+	}))
+	defer missing.Close()
+	gone := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusGone)
+	}))
+	defer gone.Close()
+	tokMissing, err := c.sessionManager.GenerateTemporaryLink("alice", "", "Missing", missing.URL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	tokGone, err := c.sessionManager.GenerateTemporaryLink("alice", "", "Gone", gone.URL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	remoteDown := "192.0.2.62:5000"
+	for i := 0; i < 2*authFailIPThreshold; i++ {
+		expect(t, get(r, "/download/"+tokMissing, remoteDown, ""), http.StatusNotFound, "valid token + upstream 404")
+		expect(t, get(r, "/download/"+tokGone, remoteDown, ""), http.StatusGone, "valid token + upstream 410")
 	}
 }
