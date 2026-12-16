@@ -44,6 +44,8 @@ func (c *Config) setupInternalAPI(r *gin.Engine) {
 	}
 
 	api := r.Group("/api/internal")
+	// Markers come from apiKeyAuth; IP-only counting (usernames name managed users).
+	api.Use(c.failLimit("api", false))
 	api.Use(c.apiKeyAuth())
 
 	// Add recovery middleware to prevent panics from taking down the server
