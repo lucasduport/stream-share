@@ -180,8 +180,10 @@ func IsLegacyShortToken(token string) bool {
 		return false
 	}
 	for i := 0; i < len(token); i++ {
-		c := token[i]
-		if !('0' <= c && c <= '9' || 'A' <= c && c <= 'Z' || 'a' <= c && c <= 'z') {
+		switch c := token[i]; {
+		case '0' <= c && c <= '9', 'A' <= c && c <= 'Z', 'a' <= c && c <= 'z':
+			// base62 character: keep checking
+		default:
 			return false
 		}
 	}
