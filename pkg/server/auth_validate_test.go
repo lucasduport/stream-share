@@ -26,13 +26,15 @@ import (
 	"github.com/lucasduport/stream-share/pkg/config"
 )
 
-// unreachableM3UURL points at a closed port, so any attempt to parse it fails
-// fast with a connection error. That lets the tests below prove *where*
+// invalidSchemeM3UURL uses an unsupported URL scheme, so parsing it fails
+// hermetically — no network access, no dependence on any port being closed:
+// m3u.Parse only fetches http(s) URLs and otherwise opens the string as a
+// local file, which cannot exist. That lets the tests below prove *where*
 // NewServer rejects a configuration: an auth-validation error can only be
 // returned if validation ran before playlist parsing — and therefore before
 // database/provider initialization, which happen later in NewServer.
-func unreachableM3UURL() *url.URL {
-	return &url.URL{Scheme: "http", Host: "127.0.0.1:1", Path: "/playlist.m3u"}
+func invalidSchemeM3UURL() *url.URL {
+	return &url.URL{Scheme: "invalid", Host: "example.invalid", Path: "/playlist.m3u"}
 }
 
 // TestNewServerFailsClosedOnAuthConfig is the server-level regression test for
@@ -54,7 +56,7 @@ func TestNewServerFailsClosedOnAuthConfig(t *testing.T) {
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			_, err := NewServer(&config.ProxyConfig{
-				RemoteURL: unreachableM3UURL(),
+				RemoteURL: invalidSchemeM3UURL(),
 				User:      config.CredentialString(tc.user),
 				Password:  config.CredentialString(tc.pass),
 			})
@@ -63,6 +65,9 @@ func TestNewServerFailsClosedOnAuthConfig(t *testing.T) {
 			}
 			if !strings.Contains(err.Error(), tc.wantInError) {
 				t.Fatalf("NewServer() error = %q, want it to mention %q: auth validation must run before playlist parsing and database init", err.Error(), tc.wantInError)
+			}
+			if strings.Contains(err.Error(), "unable to open playlist") {
+				t.Fatalf("NewServer() error = %q came from playlist parsing: auth validation must run before it", err.Error())
 			}
 			if strings.Contains(err.Error(), "database") {
 				t.Fatalf("NewServer() error = %q mentions the database: validation must run before database initialization", err.Error())
@@ -73,14 +78,21 @@ func TestNewServerFailsClosedOnAuthConfig(t *testing.T) {
 
 // TestNewServerLDAPConfigNotBlockedByAuthValidation is the positive control:
 // an LDAP-enabled configuration with no local credentials must not be rejected
-// by the auth validation. Whatever fails later (here: parsing the unreachable
-// playlist URL) must not be the auth error.
+// by the auth validation. Initialization must proceed to a later stage — here
+// the hermetic playlist-parse failure — and that later error must not be the
+// auth-validation error.
 func TestNewServerLDAPConfigNotBlockedByAuthValidation(t *testing.T) {
 	_, err := NewServer(&config.ProxyConfig{
-		RemoteURL:   unreachableM3UURL(),
+		RemoteURL:   invalidSchemeM3UURL(),
 		LDAPEnabled: true,
 	})
-	if err != nil && (strings.Contains(err.Error(), "AUTH_USER") || strings.Contains(err.Error(), "default credentials")) {
+	if err == nil {
+		t.Fatal("NewServer() error = nil, want the later playlist-parse failure: initialization must proceed past auth validation for LDAP-enabled configs")
+	}
+	if strings.Contains(err.Error(), "AUTH_USER") || strings.Contains(err.Error(), "default credentials") {
 		t.Fatalf("NewServer() rejected an LDAP-enabled config with the auth validation error: %v", err)
+	}
+	if !strings.Contains(err.Error(), "unable to open playlist") {
+		t.Fatalf("NewServer() error = %q, want the later playlist-parse failure (proves initialization proceeded past auth validation)", err.Error())
 	}
 }
