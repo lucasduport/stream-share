@@ -107,10 +107,12 @@ func (c *Config) authenticate(ctx *gin.Context) {
 		ok := c.ldapAuthenticateCached(authReq.Username, authReq.Password)
 		if !ok {
 			utils.DebugLog("LDAP authentication failed for user: %s", authReq.Username)
+			markAuthResult(ctx, false)
 			ctx.AbortWithStatus(http.StatusUnauthorized)
 			return
 		}
 		utils.DebugLog("LDAP authentication succeeded for user: %s", authReq.Username)
+		markAuthResult(ctx, true)
 		return
 	}
 
@@ -120,7 +122,10 @@ func (c *Config) authenticate(ctx *gin.Context) {
 	passMatch := subtle.ConstantTimeCompare([]byte(c.Password.String()), []byte(authReq.Password))
 	if userMatch&passMatch != 1 {
 		utils.DebugLog("Local authentication failed for user: %s", authReq.Username)
+		markAuthResult(ctx, false)
 		ctx.AbortWithStatus(http.StatusUnauthorized)
+	} else {
+		markAuthResult(ctx, true)
 	}
 }
 
@@ -152,18 +157,22 @@ func (c *Config) appAuthenticate(ctx *gin.Context) {
 		ok := c.ldapAuthenticateCached(q["username"][0], q["password"][0])
 		if !ok {
 			utils.DebugLog("LDAP app authentication failed for user: %s", q["username"][0])
+			markAuthResult(ctx, false)
 			ctx.AbortWithStatus(http.StatusUnauthorized)
 			return
 		}
 		utils.DebugLog("LDAP app authentication succeeded for user: %s", q["username"][0])
+		markAuthResult(ctx, true)
 	} else {
 		userMatch := subtle.ConstantTimeCompare([]byte(c.User.String()), []byte(q["username"][0]))
 		passMatch := subtle.ConstantTimeCompare([]byte(c.Password.String()), []byte(q["password"][0]))
 		if userMatch&passMatch != 1 {
 			utils.DebugLog("Local app authentication failed for user: %s", q["username"][0])
+			markAuthResult(ctx, false)
 			ctx.AbortWithStatus(http.StatusUnauthorized)
 			return
 		}
+		markAuthResult(ctx, true)
 	}
 
 	ctx.Request.Body = io.NopCloser(bytes.NewReader(contents))

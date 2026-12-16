@@ -112,6 +112,10 @@ type Config struct {
 	// catalogFilter is the compiled catalogue filter; nil keeps everything, and
 	// every filtering path checks for nil first so it costs nothing when unset.
 	catalogFilter *filter.Set
+
+	// failures rate-limits failed credential checks (see auth_limiter.go).
+	failures     *failureLimiter
+	failuresOnce sync.Once
 }
 
 // NewServer initializes a new server configuration with all necessary components.
@@ -608,22 +612,22 @@ func (c *Config) addProxyCredentialRoutes(router gin.IRoutes) {
 	utils.InfoLog("[stream-share] Setting up direct stream routes with proxy credentials")
 
 	// Root level (generic)
-	router.GET("/:username/:password/:id", c.authWithPathCredentials(), c.xtreamProxyCredentialsStreamHandler)
+	router.GET("/:username/:password/:id", c.failLimitAuth(), c.authWithPathCredentials(), c.xtreamProxyCredentialsStreamHandler)
 
 	// Live
-	router.GET("/live/:username/:password/:id", c.authWithPathCredentials(), c.xtreamProxyCredentialsLiveStreamHandler)
+	router.GET("/live/:username/:password/:id", c.failLimitAuth(), c.authWithPathCredentials(), c.xtreamProxyCredentialsLiveStreamHandler)
 
 	// Movie
-	router.GET("/movie/:username/:password/:id", c.authWithPathCredentials(), c.xtreamProxyCredentialsMovieStreamHandler)
+	router.GET("/movie/:username/:password/:id", c.failLimitAuth(), c.authWithPathCredentials(), c.xtreamProxyCredentialsMovieStreamHandler)
 
 	// Series
-	router.GET("/series/:username/:password/:id", c.authWithPathCredentials(), c.xtreamProxyCredentialsSeriesStreamHandler)
+	router.GET("/series/:username/:password/:id", c.failLimitAuth(), c.authWithPathCredentials(), c.xtreamProxyCredentialsSeriesStreamHandler)
 
 	// Timeshift — routed through xtreamStreamTimeshift which handles local catchup
-	router.GET("/timeshift/:username/:password/:duration/:start/:id", c.authWithPathCredentials(), c.xtreamStreamTimeshift)
+	router.GET("/timeshift/:username/:password/:duration/:start/:id", c.failLimitAuth(), c.authWithPathCredentials(), c.xtreamStreamTimeshift)
 
 	// Query-style catchup templates (/streaming/timeshift.php?username=..&stream=..)
-	router.GET("/streaming/timeshift.php", c.timeshiftQueryParams, c.authWithPathCredentials(), c.xtreamStreamTimeshift)
+	router.GET("/streaming/timeshift.php", c.failLimitAuth(), c.timeshiftQueryParams, c.authWithPathCredentials(), c.xtreamStreamTimeshift)
 
 	utils.InfoLog("[stream-share] Routes initialized with direct stream URL support")
 }
@@ -664,15 +668,18 @@ func (c *Config) authWithPathCredentials() gin.HandlerFunc {
 			ok := c.ldapAuthenticateCached(username, password)
 			if !ok {
 				utils.DebugLog("LDAP authentication failed for user in path: %s", username)
+				markAuthResult(ctx, false)
 				ctx.AbortWithStatus(http.StatusUnauthorized)
 				return
 			}
 			utils.DebugLog("LDAP authentication succeeded for user in path: %s", username)
 		} else if c.User.String() != username || c.Password.String() != password {
 			utils.DebugLog("Local authentication failed for user in path: %s", username)
+			markAuthResult(ctx, false)
 			ctx.AbortWithStatus(http.StatusUnauthorized)
 			return
 		}
+		markAuthResult(ctx, true)
 
 		// Register or update the user session and set username in context for later logs
 		if c.sessionManager == nil {

@@ -37,9 +37,9 @@ func (c *Config) routes(r *gin.RouterGroup) {
 	if c.XtreamBaseURL != "" {
 		c.xtreamRoutes(r)
 		if c.xtreamServesM3U() {
-			r.GET("/"+c.M3UFileName, c.authenticate, c.xtreamGetAuto)
+			r.GET("/"+c.M3UFileName, c.failLimitAuth(), c.authenticate, c.xtreamGetAuto)
 			// XXX Private need: for external Android app
-			r.POST("/"+c.M3UFileName, c.authenticate, c.xtreamGetAuto)
+			r.POST("/"+c.M3UFileName, c.failLimitAuth(), c.authenticate, c.xtreamGetAuto)
 
 			return
 		}
@@ -68,12 +68,12 @@ func (c *Config) xtreamRoutes(r *gin.RouterGroup) {
 	if c.XtreamGenerateApiGet {
 		getphp = c.xtreamApiGet
 	}
-	r.GET("/get.php", c.authenticate, getphp)
-	r.POST("/get.php", c.authenticate, getphp)
-	r.GET("/apiget", c.authenticate, c.xtreamApiGet)
-	r.GET("/player_api.php", c.authenticate, c.xtreamPlayerAPIGET)
-	r.POST("/player_api.php", c.appAuthenticate, c.xtreamPlayerAPIPOST)
-	r.GET("/xmltv.php", c.authenticate, c.xtreamXMLTV)
+	r.GET("/get.php", c.failLimitAuth(), c.authenticate, getphp)
+	r.POST("/get.php", c.failLimitAuth(), c.authenticate, getphp)
+	r.GET("/apiget", c.failLimitAuth(), c.authenticate, c.xtreamApiGet)
+	r.GET("/player_api.php", c.failLimitAuth(), c.authenticate, c.xtreamPlayerAPIGET)
+	r.POST("/player_api.php", c.failLimitAuth(), c.appAuthenticate, c.xtreamPlayerAPIPOST)
+	r.GET("/xmltv.php", c.failLimitAuth(), c.authenticate, c.xtreamXMLTV)
 	r.GET(fmt.Sprintf("/%s/%s/:id", c.XtreamUser.String(), c.XtreamPassword.String()), c.xtreamStreamHandler)
 	r.GET(fmt.Sprintf("/live/%s/%s/:id", c.XtreamUser.String(), c.XtreamPassword.String()), c.xtreamStreamLive)
 	r.GET(fmt.Sprintf("/timeshift/%s/%s/:duration/:start/:id", c.XtreamUser.String(), c.XtreamPassword.String()), c.xtreamStreamTimeshift)
@@ -86,9 +86,9 @@ func (c *Config) xtreamRoutes(r *gin.RouterGroup) {
 
 // m3uRoutes exposes a proxified, credential-rewritten M3U and its track endpoints.
 func (c *Config) m3uRoutes(r *gin.RouterGroup) {
-	r.GET("/"+c.M3UFileName, c.authenticate, c.getM3U)
+	r.GET("/"+c.M3UFileName, c.failLimitAuth(), c.authenticate, c.getM3U)
 	// XXX Private need: for external Android app
-	r.POST("/"+c.M3UFileName, c.authenticate, c.getM3U)
+	r.POST("/"+c.M3UFileName, c.failLimitAuth(), c.authenticate, c.getM3U)
 
 	if len(c.playlist.Tracks) == 0 {
 		return
