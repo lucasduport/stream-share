@@ -45,6 +45,8 @@ func (c *Config) setupInternalAPI(r *gin.Engine) {
 
 	api := r.Group("/api/internal")
 	api.Use(c.apiKeyAuth())
+	// Cap JSON request bodies before any handler reads them.
+	api.Use(boundedJSONBody())
 
 	// Add recovery middleware to prevent panics from taking down the server
 	api.Use(gin.Recovery())
