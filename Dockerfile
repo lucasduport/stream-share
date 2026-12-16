@@ -18,7 +18,7 @@ COPY . .
 RUN CGO_ENABLED=0 GOOS=linux go build -o stream-share .
 
 # Runtime stage
-FROM alpine:3.25@sha256:deacde40308b959536d03736c06b3d40e090189155a25fe244ec5c606cf9dc2e
+FROM mirror.gcr.io/library/alpine:3.25@sha256:deacde40308b959536d03736c06b3d40e090189155a25fe244ec5c606cf9dc2e
 
 # Install CA certificates for runtime HTTPS, and ffmpeg (for ffprobe, used by
 # the optional live-stream technical-info probe; see STREAM_TECH_PROBE_ENABLED,
