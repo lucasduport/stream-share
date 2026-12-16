@@ -132,6 +132,20 @@ func TestRedactRequestURISpecialCharCredentials(t *testing.T) {
 	}
 }
 
+func TestRedactRequestURIWithoutProxyConfig(t *testing.T) {
+	c := &Config{}
+	u := &url.URL{Path: "/live/alice/s3cret/42.ts", RawQuery: "username=alice&password=s3cret"}
+	got := c.redactRequestURI(u, "/live/:username/:password/:id")
+	for _, secret := range []string{"alice", "s3cret"} {
+		if strings.Contains(got, secret) {
+			t.Errorf("redacted %q still contains %q", got, secret)
+		}
+	}
+	if !strings.Contains(got, "***") {
+		t.Errorf("redacted %q shows no redaction marker", got)
+	}
+}
+
 // TestGinDebugRoutePrintingDisabled proves that with the no-op
 // DebugPrintRouteFunc installed by Serve(), route registration in debug mode
 // emits no provider credentials — even though the route patterns embed them.
