@@ -230,7 +230,12 @@ func (c *Config) titleAtStartBounded(username, streamID, streamType string) (str
 // Uses http.ServeContent, which handles Range parsing, conditional requests
 // (If-Modified-Since / If-None-Match → 304), ETag generation, and HEAD for free.
 // If asAttachment is true, a Content-Disposition header will be set using filename.
+// Requests asking for more than maxServeRanges ranges are rejected up front
+// (see range_guard.go), before the file is opened.
 func serveLocalFileRange(ctx *gin.Context, filePath string, contentType string, filename string, asAttachment bool) {
+	if rejectExcessiveRanges(ctx) {
+		return
+	}
 	f, err := os.Open(filePath)
 	if err != nil {
 		ctx.Status(http.StatusNotFound)
