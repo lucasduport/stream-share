@@ -1,5 +1,5 @@
 # Build stage
-FROM golang:1.23-alpine AS builder
+FROM golang:1.27.5-alpine AS builder
 
 # Install CA certificates for HTTPS requests during build (if needed)
 RUN apk add --no-cache ca-certificates
