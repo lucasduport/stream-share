@@ -1,5 +1,5 @@
 # Build stage
-FROM golang:1.23-alpine AS builder
+FROM mirror.gcr.io/library/golang:1.27.5-alpine AS builder
 
 # Install CA certificates for HTTPS requests during build (if needed)
 RUN apk add --no-cache ca-certificates
@@ -18,7 +18,7 @@ COPY . .
 RUN CGO_ENABLED=0 GOOS=linux go build -o stream-share .
 
 # Runtime stage
-FROM alpine:3.19
+FROM mirror.gcr.io/library/alpine:3.19
 
 # Install CA certificates for runtime HTTPS, and ffmpeg (for ffprobe, used by
 # the optional live-stream technical-info probe; see STREAM_TECH_PROBE_ENABLED,
