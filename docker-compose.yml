@@ -118,7 +118,7 @@ services:
       # the meaning falls back to the standard HTTP text. Applied at startup.
       #   {"403": {"message": "Check your subscription."},
       #    "456": {"meaning": "Connection limit", "message": "All slots in use."}}
-      # ERROR_SLATE_MESSAGES_FILE: "/root/error-messages.json"
+      # ERROR_SLATE_MESSAGES_FILE: "/home/appuser/error-messages.json"
       # Rendered slate clips are cached on disk (in <root>/slate) and reused. They
       # are pruned when not modified within this many hours; regenerated on demand.
       # 0 uses the default (168 = 7 days); a negative value disables pruning.
@@ -140,8 +140,8 @@ services:
       CATCHUP_PAUSE_GRACE_MINUTES: "5" # Minutes to keep recording after the last viewer leaves, so a paused channel can resume via timeshift without a gap (channel switches bypass this)
 
     volumes:
-      - ss_config:/root     # Persistent configuration storage (config, state)
-      - ss_cache:/cache     # Cache storage — VOD (/cache/vod) and catchup buffers (/cache/catchup)
+      - ss_config:/home/appuser  # Persistent configuration storage (config, state) — non-root home
+      - ss_cache:/cache          # Cache storage — VOD (/cache/vod) and catchup buffers (/cache/catchup)
 
     depends_on:
       - db
