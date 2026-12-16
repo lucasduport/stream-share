@@ -165,9 +165,9 @@ func (c *Config) registerVODView(username, streamID, streamType, fallbackTitle s
 	// A playback issues many Range requests (open, index near the end, seeks):
 	// announce the view once, on the request that starts it.
 	if c.sessionManager.HasVODViewer(username, streamID) {
-		utils.DebugLog("VOD %s request: %s for user %s", streamType, label, username)
+		utils.DebugLog("VOD %s request: %s for user %s", streamType, label, utils.MaskString(username))
 	} else {
-		utils.InfoLog("VOD %s started: %s for user %s", streamType, label, username)
+		utils.InfoLog("VOD %s started: %s for user %s", streamType, label, utils.MaskString(username))
 	}
 	c.sessionManager.RegisterVODView(username, streamID, streamType, label)
 	return func() { c.sessionManager.UnregisterVODView(username, streamID) }

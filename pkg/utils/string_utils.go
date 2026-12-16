@@ -40,18 +40,35 @@ func MaskString(s string) string {
 }
 
 // MaskURL masks sensitive parts of URLs for logging: the user/pass path
-// segments of stream URLs (http://host/path/user/pass/id) and the username and
-// password query parameters of API URLs (get.php?username=...&password=...).
+// segments of stream URLs (http://host[/type]/user/pass/id), the username and
+// password query parameters of API URLs (get.php?username=...&password=...),
+// and any userinfo (http://user:pass@host/...).
 func MaskURL(urlStr string) string {
 	query := ""
 	if i := strings.IndexByte(urlStr, '?'); i >= 0 {
 		urlStr, query = urlStr[:i], urlStr[i+1:]
 	}
 	parts := strings.Split(urlStr, "/")
+	// Xtream stream URLs carry the username and password as the two path
+	// segments just before the stream id. Mask them both at the classic fixed
+	// positions and counted from the end, so a base-path prefix or a missing
+	// type segment cannot shift them out of the mask. Over-masking a segment
+	// of an unusual URL is safe; leaking a credential is not.
+	mask := map[int]bool{}
 	if len(parts) >= 7 {
-		// For URLs like http://host/path/user/pass/id
-		parts[5] = MaskString(parts[5]) // Password
-		parts[4] = MaskString(parts[4]) // Username
+		mask[4], mask[5] = true, true // Username, Password
+	}
+	if len(parts) >= 6 {
+		mask[len(parts)-3], mask[len(parts)-2] = true, true // Username, Password
+	}
+	for i := range mask {
+		parts[i] = MaskString(parts[i])
+	}
+	// Userinfo is masked wholesale: it has no legitimate logging value.
+	if len(parts) >= 3 && strings.HasSuffix(parts[0], ":") {
+		if at := strings.LastIndex(parts[2], "@"); at >= 0 {
+			parts[2] = "***@" + parts[2][at+1:]
+		}
 	}
 	out := strings.Join(parts, "/")
 	if query == "" {

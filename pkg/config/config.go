@@ -101,6 +101,14 @@ type ProxyConfig struct {
 	ReverseProxyEnabled bool
 	PublicBaseURL       string
 
+	// CorsAllowedOrigins is the explicit allowlist of exact browser origins
+	// permitted to make cross-origin (CORS) requests, from
+	// CORS_ALLOWED_ORIGINS (comma-separated, e.g.
+	// "https://dashboard.example.com"). Empty — the default — denies every
+	// cross-origin browser request. Requests without an Origin header (IPTV
+	// players, server-to-server calls) are unaffected either way.
+	CorsAllowedOrigins []string
+
 	// VOD caching configuration
 	VODCacheEnabled    bool
 	VODCacheStaleHours int

@@ -205,7 +205,7 @@ func (c *Client) ActionContext(ctx context.Context, cfg *config.ProxyConfig, act
 		}
 	}
 	u.RawQuery = params.Encode()
-	utils.DebugLog("Xtream raw request: %s", u.String())
+	utils.DebugLog("Xtream raw request: %s", utils.MaskURL(u.String()))
 
 	client := c.Client
 

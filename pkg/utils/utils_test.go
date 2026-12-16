@@ -212,3 +212,39 @@ func TestGetEnvOrDefault_empty(t *testing.T) {
 		t.Fatalf("want %q, got %q", "fallback", got)
 	}
 }
+
+// ---- MaskURL credential coverage (hardened shapes) ----
+
+func TestMaskURL_pathCredentialShapes(t *testing.T) {
+	// The user/pass segments sit just before the stream id; their absolute
+	// position shifts with base paths and type prefixes, so every shape must
+	// be masked.
+	for _, raw := range []string{
+		"http://prov.example.com/produser42/pr0vPass!/123.ts",
+		"http://prov.example.com/live/produser42/pr0vPass!/123.ts",
+		"http://prov.example.com:8080/c/live/produser42/pr0vPass!/123.ts",
+		"http://prov.example.com/movie/produser42/pr0vPass!/123.mkv",
+	} {
+		got := MaskURL(raw)
+		for _, secret := range []string{"produser42", "pr0vPass!"} {
+			if contains(got, secret) {
+				t.Errorf("MaskURL(%q) = %q still contains %q", raw, got, secret)
+			}
+		}
+		if !contains(got, "prov.example.com") || !contains(got, "123.") {
+			t.Errorf("MaskURL(%q) = %q lost host or stream id", raw, got)
+		}
+	}
+}
+
+func TestMaskURL_userinfo(t *testing.T) {
+	got := MaskURL("http://produser42:pr0vPass!@prov.example.com/list.m3u")
+	for _, secret := range []string{"produser42", "pr0vPass!"} {
+		if contains(got, secret) {
+			t.Errorf("MaskURL userinfo = %q still contains %q", got, secret)
+		}
+	}
+	if !contains(got, "prov.example.com") {
+		t.Errorf("MaskURL userinfo = %q lost the host", got)
+	}
+}

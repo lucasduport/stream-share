@@ -17,11 +17,17 @@
 package server
 
 import (
+	"bytes"
+	"log"
+	"net/http"
+	"net/http/httptest"
 	"net/url"
 	"strings"
 	"testing"
 
+	"github.com/gin-gonic/gin"
 	"github.com/lucasduport/stream-share/pkg/config"
+	"github.com/lucasduport/stream-share/pkg/utils"
 )
 
 func TestRedactRequestURIMasksCredentials(t *testing.T) {
@@ -58,5 +64,86 @@ func TestRedactRequestURIMasksCredentials(t *testing.T) {
 				t.Fatalf("redacted %q lost %q", got, tc.keep)
 			}
 		})
+	}
+}
+
+func TestRedactRequestURIMasksUpstreamURLs(t *testing.T) {
+	c := &Config{ProxyConfig: &config.ProxyConfig{
+		XtreamUser: "produser42", XtreamPassword: "pr0vPass!",
+	}}
+	// Upstream URLs carry the provider credentials in the path (position
+	// varies with base path and type prefix) or in the query.
+	cases := []struct{ name, raw string }{
+		{"path creds, no type prefix", "http://prov.example.com/produser42/pr0vPass!/123.ts"},
+		{"path creds, live prefix", "http://prov.example.com/live/produser42/pr0vPass!/123.ts"},
+		{"path creds, base path prefix", "http://prov.example.com:8080/c/live/produser42/pr0vPass!/123.ts"},
+		{"query creds", "http://prov.example.com/player_api.php?username=produser42&password=pr0vPass!&action=get_live_streams"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			u, err := url.Parse(tc.raw)
+			if err != nil {
+				t.Fatal(err)
+			}
+			got := c.redactRequestURI(u, "")
+			for _, s := range []string{"produser42", "pr0vPass!"} {
+				if strings.Contains(got, s) {
+					t.Fatalf("redacted %q still contains %q", got, s)
+				}
+			}
+			if !strings.Contains(got, "prov.example.com") {
+				t.Fatalf("redacted %q lost the host", got)
+			}
+		})
+	}
+}
+
+// captureDebugLogs runs fn with debug logging captured into a buffer.
+func captureDebugLogs(t *testing.T, fn func()) string {
+	t.Helper()
+	var buf bytes.Buffer
+	prev := log.Writer()
+	log.SetOutput(&buf)
+	defer log.SetOutput(prev)
+	oldDebug := utils.Config.DebugLoggingEnabled
+	utils.Config.DebugLoggingEnabled = true
+	defer func() { utils.Config.DebugLoggingEnabled = oldDebug }()
+	fn()
+	return buf.String()
+}
+
+func TestVerboseRequestLoggerRedactsCredentials(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	c := &Config{ProxyConfig: &config.ProxyConfig{
+		User: "proxyuser", Password: "proxypass",
+		XtreamUser: "produser42", XtreamPassword: "pr0vPass!",
+	}}
+	r := gin.New()
+	r.Use(c.verboseRequestLogger())
+	r.GET("/live/:username/:password/:id", func(ctx *gin.Context) { ctx.Status(http.StatusOK) })
+	r.GET("/share/:token", func(ctx *gin.Context) { ctx.Status(http.StatusOK) })
+	r.GET("/player_api.php", func(ctx *gin.Context) { ctx.Status(http.StatusOK) })
+
+	secrets := []string{"alice", "s3cretPA$$", "produser42", "pr0vPass!", "tokentokentoken123", "proxyuser", "proxypass"}
+	requests := []string{
+		"/live/alice/s3cretPA$$/123.ts",
+		"/live/produser42/pr0vPass!/123.ts",
+		"/share/tokentokentoken123",
+		"/player_api.php?username=alice&password=s3cretPA$$&action=get_vod_streams",
+	}
+	for _, target := range requests {
+		out := captureDebugLogs(t, func() {
+			req := httptest.NewRequest(http.MethodGet, target, nil)
+			w := httptest.NewRecorder()
+			r.ServeHTTP(w, req)
+		})
+		for _, s := range secrets {
+			if strings.Contains(out, s) {
+				t.Errorf("GET %s: log %q still contains %q", target, out, s)
+			}
+		}
+		if !strings.Contains(out, "***") {
+			t.Errorf("GET %s: log %q shows no redaction marker", target, out)
+		}
 	}
 }

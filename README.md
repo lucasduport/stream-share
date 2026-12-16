@@ -313,6 +313,8 @@ Everything above is machine-readable JSON (`{success, data, error}`) and is enou
 - **Subscription**: `/api/internal/provider` for how long the upstream subscription still has to run and how much of its connection allowance is in use.
 - **Multi-instance**: this API has no built-in concept of "instance" or "tenant" — each deployment is independent, with its own database and API key. Call `/api/internal/instance` on each one to fetch a stable display name (set via `INSTANCE_NAME`, see below) and combine results client-side by polling each instance's base URL with its own API key.
 
+**Cross-origin access (CORS)**: a browser dashboard hosted on another origin can only call this API if you explicitly allowlist that exact origin via `CORS_ALLOWED_ORIGINS` (comma-separated, e.g. `https://dashboard.example.com` — scheme + host + port, no path). The default is empty: **no cross-origin browser access at all**. Non-browser IPTV players and server-to-server calls send no `Origin` header and are unaffected either way.
+
 #### Viewer identity and IP aliases
 
 Every place a viewer shows up — `streams`/`status`'s `viewers` list, `users`, and `history`'s `username` field — is keyed by whatever `resolveRequestUsername` resolved for that request. With LDAP enabled that's the LDAP username; with LDAP disabled, the native Xtream streaming routes carry no per-request credentials, so **the client's raw IP address becomes the de-facto viewer identity** instead.
@@ -714,6 +716,18 @@ See [`examples/vpn-watchdog/`](examples/vpn-watchdog/) for a ready-to-adapt scri
 
 PostgreSQL is required for state persistence. Configure with:
 - `DB_HOST`, `DB_PORT`, `DB_NAME`, `DB_USER`, `DB_PASSWORD`
+
+`DB_PASSWORD` has **no default**: set it in the environment or in a `.env` file next to `docker-compose.yml` — the compose file fails fast with a clear error while it is unset, and feeds the same value to PostgreSQL's `POSTGRES_PASSWORD`. If you previously relied on the old hardcoded default, pick a strong password now; on an *existing* database volume, changing `POSTGRES_PASSWORD` does not re-key the already-initialized role, so either keep using the old value as `DB_PASSWORD` or run `ALTER USER iptvproxy WITH PASSWORD '...';` once inside the database.
+
+---
+
+## Edge Hardening (Cloudflare & HTTPS)
+
+stream-share serves plain HTTP and expects a reverse proxy to terminate TLS. If you place Cloudflare (or another CDN/WAF) in front:
+
+- **Restrict the origin to the edge's IPs.** Only Cloudflare should be able to reach your server: firewall the origin port to [Cloudflare's IP ranges](https://www.cloudflare.com/ips/) (or your proxy's addresses) so clients cannot bypass the edge and hit the origin directly.
+- **Rate-limit at the edge, carefully.** Rate-limit login/API paths, but exclude — or generously threshold — the stream paths (`/live/`, `/movie/`, `/series/`, player API): IPTV players hold long-lived connections and re-request segments constantly, so aggressive limits (and bot-fight modes, which flag non-browser clients) break legitimate playback. Verify against your player base before enabling.
+- **Enable HSTS gradually.** Once HTTPS works end-to-end, enable HSTS at the edge (Cloudflare: *SSL/TLS → Edge Certificates → HSTS*) starting with a short `max-age` (e.g. 300). Raise it over days or weeks (86400, then 31536000), add `includeSubDomains` only when every subdomain is HTTPS-ready, and treat preload submission as the last step: HSTS is effectively irreversible for the whole `max-age`, and a mistake locks users out.
 
 ---
 
