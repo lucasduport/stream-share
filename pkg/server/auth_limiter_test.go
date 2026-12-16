@@ -201,6 +201,7 @@ func TestFailLimitUsername(t *testing.T) {
 		if err != nil || !strings.Contains(string(body), "username=carol") {
 			t.Errorf("handler saw a consumed or altered body: %q, err=%v", body, err)
 		}
+		markAuthResult(ctx, false) // simulate the credential result of a failed login
 		ctx.AbortWithStatus(http.StatusUnauthorized)
 	})
 	for i := 0; i < authFailUserThreshold+5; i++ {

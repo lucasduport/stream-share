@@ -133,7 +133,8 @@ func (l *failureLimiter) sweepLocked(now time.Time) {
 	}
 }
 
-// makeRoomLocked caps the map at authLimiterMaxKeys. The caller holds l.mu.
+// makeRoomLocked caps the map at authLimiterMaxKeys, evicting expired entries
+// first, then the oldest windowStart. The caller holds l.mu.
 func (l *failureLimiter) makeRoomLocked(now time.Time) {
 	if len(l.entries) < authLimiterMaxKeys {
 		return
