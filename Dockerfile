@@ -18,7 +18,7 @@ COPY . .
 RUN CGO_ENABLED=0 GOOS=linux go build -o stream-share .
 
 # Runtime stage
-FROM alpine:3.25
+FROM alpine:3.25@sha256:deacde40308b959536d03736c06b3d40e090189155a25fe244ec5c606cf9dc2e
 
 # Install CA certificates for runtime HTTPS, and ffmpeg (for ffprobe, used by
 # the optional live-stream technical-info probe; see STREAM_TECH_PROBE_ENABLED,
@@ -28,9 +28,14 @@ FROM alpine:3.25
 RUN apk add --no-cache ca-certificates ffmpeg ttf-dejavu
 
 # Require ffmpeg >= 8.1.4 (upstream security fixes); fail the build otherwise.
-RUN ffmpeg -version 2>&1 | head -1 | awk '{split($3, v, "."); \
-    if (v[1] > 8 || (v[1] == 8 && v[2] > 1) || (v[1] == 8 && v[2] == 1 && v[3] >= 4)) exit 0; \
-    exit 1}' || { echo "ERROR: ffmpeg >= 8.1.4 required"; ffmpeg -version 2>&1 | head -1; exit 1; }
+# Capture ffmpeg output and check its exit status BEFORE parsing: a plain
+# `ffmpeg | head | awk` pipeline lets awk succeed on empty input when ffmpeg
+# itself cannot execute (no pipefail in POSIX sh), which would pass the check.
+RUN version="$(ffmpeg -version 2>&1)" || { echo "ERROR: ffmpeg -version failed to execute"; exit 1; }; \
+    line="$(printf '%s\n' "$version" | head -1)"; \
+    printf '%s\n' "$line" | awk '{split($3, v, "."); \
+        if (v[1] > 8 || (v[1] == 8 && v[2] > 1) || (v[1] == 8 && v[2] == 1 && v[3] >= 4)) exit 0; \
+        exit 1}' || { echo "ERROR: ffmpeg >= 8.1.4 required, found: '$line'"; exit 1; }
 
 # Create non-root user with deterministic UID/GID and a writable home.
 # Config is read from $HOME (.stream-share.*); cache, slate and catchup paths
