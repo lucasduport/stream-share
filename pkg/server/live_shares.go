@@ -35,8 +35,6 @@ package server
 // stream at once, and a share never takes it from the household.
 
 import (
-	"crypto/rand"
-	"encoding/base64"
 	"fmt"
 	"net/http"
 	"net/url"
@@ -251,11 +249,10 @@ func (c *Config) loadLiveShares() {
 // is not used by another link.
 func (c *Config) newShareToken() (string, error) {
 	for i := 0; i < 8; i++ {
-		b := make([]byte, 16)
-		if _, err := rand.Read(b); err != nil {
+		token, err := utils.GenerateToken()
+		if err != nil {
 			return "", err
 		}
-		token := base64.RawURLEncoding.EncodeToString(b)
 		if !c.shares.identityTaken(shareIdentity(token)) {
 			return token, nil
 		}

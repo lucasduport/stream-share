@@ -84,7 +84,7 @@ http://iptvexample.net:1234/12/test/1
 ```m3u
 #EXTM3U
 #EXTINF:-1 tvg-ID="examplechanel1.com" tvg-name="chanel1" tvg-logo="http://ch.xyz/logo1.png" group-title="USA HD",CHANEL1-HD
-http://yourstreamshare.com:8080/12/test/1?username=test&password=passwordtest
+http://yourstreamshare.com:8080/12/test/1?username=your_username&password=your_password
 ```
 
 **Quick Start Example:**
@@ -92,11 +92,13 @@ http://yourstreamshare.com:8080/12/test/1?username=test&password=passwordtest
 streamshare --m3u-url http://provider.com/get.php?username=user&password=pass&type=m3u_plus&output=m3u8 \
        --port 8080 \
        --hostname streamshare.example.com \
-       --auth-user test \
-       --auth-password passwordtest
+       --auth-user your_username \
+       --auth-password your_password
 ```
 Access your playlist at:  
-`http://streamshare.example.com:8080/iptv.m3u?username=test&password=passwordtest`
+`http://streamshare.example.com:8080/iptv.m3u?username=your_username&password=your_password`
+
+**Authentication is fail-closed:** `--auth-user`/`--auth-password` (or `AUTH_USER`/`AUTH_PASSWORD`) have **no defaults**. When LDAP is disabled, startup refuses to run with missing or empty credentials, and rejects the old `usertest`/`passwordtest` pair — set unique values, or enable LDAP (`LDAP_ENABLED=true`).
 
 ### M3U Deduplication
 
