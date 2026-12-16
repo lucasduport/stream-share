@@ -596,9 +596,9 @@ The built-in messages are deliberately generic. To write your own — pointing u
 ```yaml
 # docker-compose.yml
 environment:
-  ERROR_SLATE_MESSAGES_FILE: "/root/error-messages.json"
+  ERROR_SLATE_MESSAGES_FILE: "/home/appuser/error-messages.json"
 volumes:
-  - ss_config:/root     # error-messages.json lives here
+  - ss_config:/home/appuser  # error-messages.json lives here
 ```
 
 The file is a single object mapping an error key to the text for that error:
@@ -635,6 +635,27 @@ Notes:
 - A missing or malformed file logs a warning and falls back to the built-in messages. Bad JSON never stops streams from being served.
 - Text is sanitised before rendering, so characters that are meaningful to ffmpeg (`:`, quotes, `\`, `%`) are dropped from the picture. Keep messages plain.
 - Long messages wrap to two lines and are then truncated — aim for something short enough to read at a glance from the sofa.
+
+---
+
+## Upgrading: non-root image & volume migration
+
+Recent images run as a non-root user (`appuser`, UID/GID 1000) instead of root. The `ss_config` volume target moved from `/root` to `/home/appuser` (the non-root home where `.stream-share.*` config and `error-messages.json` are read from). The `ss_cache` volume target (`/cache`) is unchanged.
+
+**Fresh installs** need no action: the image creates `/home/appuser` and `/cache` owned by `appuser`, and Docker initialises empty named volumes from the image's ownership automatically.
+
+**Existing installations** with root-owned volumes need a one-time ownership fix. Stop the stack, then run a temporary root container to chown the volume content to UID/GID 1000:
+
+```sh
+docker compose down
+# One-time: fix ownership on the existing config volume (adjust volume name if customised)
+docker run --rm -v <project>_ss_config:/vol alpine:3.25 chown -R 1000:1000 /vol
+# Same for the cache volume if it was previously written by the root-based image
+docker run --rm -v <project>_ss_cache:/vol alpine:3.25 chown -R 1000:1000 /vol
+docker compose up -d
+```
+
+Replace `<project>` with your Compose project name (default: the directory name). Only chown the volumes you actually use — do not run the app as root or blindly chown production volumes you have not identified.
 
 ---
 

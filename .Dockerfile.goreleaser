@@ -1,6 +1,20 @@
-FROM alpine:3
-RUN apk add ca-certificates ffmpeg ttf-dejavu
+FROM alpine:3.25
+RUN apk add --no-cache ca-certificates ffmpeg ttf-dejavu
+
+# Require ffmpeg >= 8.1.4 (upstream security fixes); fail the build otherwise.
+RUN ffmpeg -version 2>&1 | head -1 | awk '{split($3, v, "."); \
+    if (v[1] > 8 || (v[1] == 8 && v[2] > 1) || (v[1] == 8 && v[2] == 1 && v[3] >= 4)) exit 0; \
+    exit 1}' || { echo "ERROR: ffmpeg >= 8.1.4 required"; ffmpeg -version 2>&1 | head -1; exit 1; }
+
+# Non-root user with deterministic UID/GID and writable home/config/cache paths.
+# Keep in sync with the main Dockerfile.
+RUN addgroup -g 1000 appuser && \
+    adduser -u 1000 -D -H -h /home/appuser -G appuser -s /sbin/nologin appuser && \
+    mkdir -p /home/appuser /cache && \
+    chown -R appuser:appuser /home/appuser /cache
+
 COPY stream-share /
+RUN chmod +x /stream-share
 
 # Container health reports service READINESS: /healthz returns 200 once
 # stream-share is listening, 503/refused before then. This is what makes the
@@ -9,5 +23,8 @@ COPY stream-share /
 # THIS file is what goreleaser and dev-build.yml publish to GHCR.
 HEALTHCHECK --interval=10s --timeout=5s --start-period=60s --retries=3 \
   CMD wget -q -O /dev/null "http://127.0.0.1:${PORT:-8080}/healthz" || exit 1
+
+USER appuser
+ENV HOME=/home/appuser
 
 ENTRYPOINT ["/stream-share"]
