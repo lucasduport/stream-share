@@ -121,7 +121,9 @@ func (c *Config) authenticate(ctx *gin.Context) {
 	if !ok {
 		return
 	}
-	if !c.checkCredentials(username, password) {
+	ok = c.checkCredentials(username, password)
+	markAuthResult(ctx, ok)
+	if !ok {
 		utils.DebugLog("Authentication failed for user: %s", utils.MaskString(username))
 		ctx.AbortWithStatus(http.StatusUnauthorized)
 	}
@@ -141,7 +143,9 @@ func (c *Config) appAuthenticate(ctx *gin.Context) {
 		return
 	}
 	log.Printf("[stream-share] %v | %s |App Auth\n", time.Now().Format("2006/01/02 - 15:04:05"), ctx.ClientIP())
-	if !c.checkCredentials(username, password) {
+	ok = c.checkCredentials(username, password)
+	markAuthResult(ctx, ok)
+	if !ok {
 		utils.DebugLog("App authentication failed for user: %s", utils.MaskString(username))
 		ctx.AbortWithStatus(http.StatusUnauthorized)
 		return
