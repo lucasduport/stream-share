@@ -71,8 +71,8 @@ func (c *Config) reverseProxy(ctx *gin.Context) {
 	q.Set("password", c.XtreamPassword.String())
 	rpURL.RawQuery = q.Encode()
 
-	utils.DebugLog("-> Upstream username: %s", c.XtreamUser.String())
-	utils.DebugLog("-> Final upstream URL: %s", rpURL.String())
+	utils.DebugLog("-> Upstream username: %s", utils.MaskString(c.XtreamUser.String()))
+	utils.DebugLog("-> Final upstream URL: %s", c.redactRequestURI(rpURL, ""))
 
 	c.stream(ctx, rpURL)
 }
@@ -91,8 +91,8 @@ func (c *Config) m3u8ReverseProxy(ctx *gin.Context) {
 	q.Set("password", c.XtreamPassword.String())
 	rpURL.RawQuery = q.Encode()
 
-	utils.DebugLog("-> Upstream username: %s", c.XtreamUser.String())
-	utils.DebugLog("-> Final upstream URL: %s", rpURL.String())
+	utils.DebugLog("-> Upstream username: %s", utils.MaskString(c.XtreamUser.String()))
+	utils.DebugLog("-> Final upstream URL: %s", c.redactRequestURI(rpURL, ""))
 
 	c.stream(ctx, rpURL)
 }
@@ -100,13 +100,13 @@ func (c *Config) m3u8ReverseProxy(ctx *gin.Context) {
 // stream proxies the content from upstream to the client, preserving status
 // and most headers, while normalizing VOD header sets for stricter providers.
 func (c *Config) stream(ctx *gin.Context, oriURL *url.URL) {
-	utils.DebugLog("-> Streaming request URL: %s", ctx.Request.URL)
-	utils.DebugLog("-> Proxying to upstream URL: %s", oriURL.String())
+	utils.DebugLog("-> Streaming request URL: %s", c.redactRequestURI(ctx.Request.URL, ctx.FullPath()))
+	utils.DebugLog("-> Proxying to upstream URL: %s", c.redactRequestURI(oriURL, ""))
 
 	// Prepare the upstream request (bound to client context so it cancels if client disconnects)
 	req, err := http.NewRequestWithContext(ctx.Request.Context(), "GET", oriURL.String(), nil)
 	if err != nil {
-		utils.ErrorLog("Failed to create request: %v", err)
+		utils.ErrorLog("Failed to create request: %s", utils.ErrForLog(err))
 		_ = ctx.AbortWithError(http.StatusInternalServerError, utils.PrintErrorAndReturn(err))
 		return
 	}
@@ -134,7 +134,7 @@ func (c *Config) stream(ctx *gin.Context, oriURL *url.URL) {
 	// Execute the upstream request
 	resp, err := streamHTTPClient.Do(req)
 	if err != nil {
-		utils.DebugLog("-> Upstream request error: %v", err)
+		utils.DebugLog("-> Upstream request error: %s", utils.ErrForLog(err))
 		_ = ctx.AbortWithError(http.StatusInternalServerError, utils.PrintErrorAndReturn(err))
 		return
 	}
@@ -175,7 +175,7 @@ func (c *Config) stream(ctx *gin.Context, oriURL *url.URL) {
 		// Respect client cancellation
 		select {
 		case <-ctx.Request.Context().Done():
-			utils.DebugLog("Client cancelled stream for URL: %s", ctx.Request.URL)
+			utils.DebugLog("Client cancelled stream for URL: %s", c.redactRequestURI(ctx.Request.URL, ctx.FullPath()))
 			return
 		default:
 		}

@@ -47,6 +47,9 @@ func (c *Config) setupInternalAPI(r *gin.Engine) {
 	// Markers come from apiKeyAuth; IP-only counting (usernames name managed users).
 	api.Use(c.failLimit("api", false))
 	api.Use(c.apiKeyAuth())
+	// Bound request bodies after authentication: unauthenticated callers are
+	// rejected before any buffering, and handlers never read unbounded JSON.
+	api.Use(boundedJSONBody())
 
 	// Add recovery middleware to prevent panics from taking down the server
 	api.Use(gin.Recovery())

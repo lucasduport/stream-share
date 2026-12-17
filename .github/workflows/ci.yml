@@ -15,7 +15,7 @@ jobs:
       - name: Set up Go
         uses: actions/setup-go@v6
         with:
-          go-version: '1.23'
+          go-version: '1.27.5'
 
       - name: Run golangci-lint
         uses: golangci/golangci-lint-action@v9
@@ -33,7 +33,7 @@ jobs:
       - name: Set up Go
         uses: actions/setup-go@v6
         with:
-          go-version: '1.23'
+          go-version: '1.27.5'
 
       # ffmpeg/ffprobe drive the end-to-end tests of progressive VOD serving
       # (real demuxers opening a file while it downloads); they skip without it.

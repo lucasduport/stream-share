@@ -33,7 +33,7 @@ import (
 	"sync/atomic"
 	"time"
 
-	"github.com/gin-contrib/cors"
+	"github.com/gin-gonic/gin"
 	"github.com/jamesnetherton/m3u"
 	"github.com/lucasduport/stream-share/pkg/catchup"
 	"github.com/lucasduport/stream-share/pkg/config"
@@ -46,8 +46,6 @@ import (
 	"github.com/lucasduport/stream-share/pkg/utils"
 	xtreamapi "github.com/lucasduport/stream-share/pkg/xtream"
 	uuid "github.com/satori/go.uuid"
-
-	"github.com/gin-gonic/gin"
 )
 
 // upstreamReadyTimeout bounds how long a viewer waits for the provider to
@@ -120,6 +118,11 @@ type Config struct {
 
 // NewServer initializes a new server configuration with all necessary components.
 func NewServer(config *config.ProxyConfig) (*Config, error) {
+	// Fail closed on auth configuration before any initialization (see config.ValidateAuth).
+	if err := config.ValidateAuth(); err != nil {
+		return nil, err
+	}
+
 	var p m3u.Playlist
 
 	// Parse the M3U playlist from the remote URL if provided — unless it is the
@@ -416,7 +419,7 @@ func (c *Config) Serve() error {
 	}
 
 	if err := c.playlistInitialization(); err != nil {
-		utils.ErrorLog("Playlist initialization failed: %v", err)
+		utils.ErrorLog("Playlist initialization failed: %s", utils.ErrForLog(err))
 		return err
 	}
 
@@ -487,23 +490,28 @@ func (c *Config) Serve() error {
 	// request, which drowns the log in noise from the frequently-polled /healthz
 	// and internal API endpoints. Log only failures (>= 400) unless debug logging
 	// is on, in which case fall back to the full access log.
-	// Release mode unless debug logging is on: in debug mode gin prints every
-	// route at startup, and the Xtream stream routes embed the provider's
-	// username and password in their paths. An explicit GIN_MODE still wins.
+	// Release mode unless debug logging is on. An explicit GIN_MODE still wins.
 	if os.Getenv(gin.EnvGinMode) == "" && !utils.IsDebugLogEnabled() {
 		gin.SetMode(gin.ReleaseMode)
 	}
+	// Disable gin's debug route printing unconditionally: the Xtream stream
+	// routes embed the provider's username and password in their patterns
+	// (routes.go), so even in debug mode gin must not print them at startup.
+	// A no-op (non-nil) function is required: setting DebugPrintRouteFunc to
+	// nil makes gin fall back to its default printer, which still leaks.
+	// Intentional tradeoff: route-debug output is lost entirely.
+	gin.DebugPrintRouteFunc = func(httpMethod, absolutePath, handlerName string, nuHandlers int) {}
 	router := gin.New()
 	if err := c.applyTrustedProxies(router); err != nil {
 		return fmt.Errorf("invalid trusted proxy list: %w", err)
 	}
 	if utils.IsDebugLogEnabled() {
-		router.Use(gin.Logger())
+		router.Use(c.verboseRequestLogger())
 	} else {
 		router.Use(c.quietRequestLogger())
 	}
 	router.Use(gin.Recovery())
-	router.Use(cors.Default())
+	router.Use(c.corsMiddleware())
 	utils.InfoLog("Setting up routes and internal API...")
 
 	// Setup API routes for Discord bot and other internal tools
@@ -539,14 +547,13 @@ func (c *Config) Serve() error {
 	}
 
 	// Startup is complete; mark the service ready so /healthz returns 200 (and the
-	// container reports healthy) from here on. router.Run below starts accepting
-	// connections, so any request that reaches /healthz is necessarily past this
-	// point.
+	// container reports healthy) from here on. The HTTP server below starts accepting
+	// connections, so any request that reaches /healthz is necessarily past this point.
 	atomic.StoreInt32(&c.ready, 1)
 
 	// Add a message to indicate the server is ready
 	utils.InfoLog("[stream-share] Server is ready and listening on :%d", c.HostConfig.Port)
-	return router.Run(fmt.Sprintf(":%d", c.HostConfig.Port))
+	return newHTTPServer(fmt.Sprintf(":%d", c.HostConfig.Port), router).ListenAndServe()
 }
 
 // quietRequestLogger logs only failed HTTP requests (status >= 400), keeping the
@@ -569,40 +576,6 @@ func (c *Config) quietRequestLogger() gin.HandlerFunc {
 			utils.WarnLog("%s", msg)
 		}
 	}
-}
-
-// redactRequestURI renders a request path and query for logging with every
-// credential masked: the username/password query parameters, path segments the
-// matched route declares as :password (stream routes carry a viewer's own
-// credentials as /live/<user>/<pass>/<id>, LDAP ones included), and any segment
-// equal to the proxy's or the provider's username or password. route is the
-// matched route pattern (ctx.FullPath()), empty when nothing matched.
-func (c *Config) redactRequestURI(u *url.URL, route string) string {
-	secrets := map[string]bool{}
-	for _, s := range []string{c.User.String(), c.Password.String(), c.XtreamUser.String(), c.XtreamPassword.String()} {
-		if s != "" {
-			secrets[s] = true
-		}
-	}
-	segs := strings.Split(u.Path, "/")
-	routeSegs := strings.Split(route, "/")
-	for i, seg := range segs {
-		// :token segments are credentials too (share and download links).
-		if secrets[seg] || (i < len(routeSegs) && (routeSegs[i] == ":password" || routeSegs[i] == ":token")) {
-			segs[i] = "***"
-		}
-	}
-	out := strings.Join(segs, "/")
-	if u.RawQuery == "" {
-		return out
-	}
-	q := u.Query()
-	for _, k := range []string{"username", "password"} {
-		if q.Has(k) {
-			q.Set(k, "***")
-		}
-	}
-	return out + "?" + q.Encode()
 }
 
 // Add direct streaming routes with proxy credentials
@@ -661,20 +634,20 @@ func (c *Config) authWithPathCredentials() gin.HandlerFunc {
 		ip := ctx.ClientIP()
 		userAgent := ctx.Request.UserAgent()
 
-		utils.DebugLog("Path credentials auth check: username=%s, IP=%s", username, ip)
+		utils.DebugLog("Path credentials auth check: username=%s, IP=%s", utils.MaskString(username), ip)
 
 		// If LDAP is enabled, authenticate against LDAP
 		if c.LDAPEnabled {
 			ok := c.ldapAuthenticateCached(username, password)
 			if !ok {
-				utils.DebugLog("LDAP authentication failed for user in path: %s", username)
+				utils.DebugLog("LDAP authentication failed for user in path: %s", utils.MaskString(username))
 				markAuthResult(ctx, false)
 				ctx.AbortWithStatus(http.StatusUnauthorized)
 				return
 			}
-			utils.DebugLog("LDAP authentication succeeded for user in path: %s", username)
+			utils.DebugLog("LDAP authentication succeeded for user in path: %s", utils.MaskString(username))
 		} else if c.User.String() != username || c.Password.String() != password {
-			utils.DebugLog("Local authentication failed for user in path: %s", username)
+			utils.DebugLog("Local authentication failed for user in path: %s", utils.MaskString(username))
 			markAuthResult(ctx, false)
 			ctx.AbortWithStatus(http.StatusUnauthorized)
 			return
@@ -687,7 +660,7 @@ func (c *Config) authWithPathCredentials() gin.HandlerFunc {
 		} else {
 			c.sessionManager.RegisterUser(username, ip, userAgent)
 			// Per request: RegisterUser itself logs a genuinely new session.
-			utils.DebugLog("authWithPathCredentials: session registered for user=%s ip=%s", username, ip)
+			utils.DebugLog("authWithPathCredentials: session registered for user=%s ip=%s", utils.MaskString(username), ip)
 		}
 		ctx.Set("username", username)
 
@@ -751,7 +724,7 @@ func (c *Config) handleTemporaryLink(ctx *gin.Context) {
 	// Fallback: proxy upstream URL
 	targetURL, err := url.Parse(tempLink.URL)
 	if err != nil {
-		utils.ErrorLog("Invalid URL in temporary link: %v", err)
+		utils.ErrorLog("Invalid URL in temporary link: %s", utils.ErrForLog(err))
 		ctx.AbortWithStatus(http.StatusInternalServerError)
 		return
 	}
@@ -831,8 +804,7 @@ func (c *Config) multiplexedStream(ctx *gin.Context, targetURL *url.URL) {
 		}
 	}
 
-	utils.DebugLog("Multiplexed stream request: user=%s, id=%s, type=%s, title=%s, upstream=%s",
-		username, streamID, streamType, streamTitle, targetURL.String())
+	utils.DebugLog("Multiplexed stream request: user=%s, id=%s, type=%s, title=%s, upstream=%s", utils.MaskString(username), streamID, streamType, streamTitle, c.redactRequestURI(targetURL, ""))
 
 	// If VOD and cached locally, serve from disk to avoid upstream connection.
 	// Register a synthetic VOD view so /status and watch history reflect this
@@ -860,12 +832,12 @@ func (c *Config) multiplexedStream(ctx *gin.Context, targetURL *url.URL) {
 	// two devices on the same account), so every later call names its own.
 	buffer, clientKey, err := c.sessionManager.RequestStream(username, streamID, streamType, streamTitle, targetURL)
 	if err != nil {
-		utils.ErrorLog("Multiplex: RequestStream failed for user=%s %s err=%v", username, label, err)
+		utils.ErrorLog("Multiplex: RequestStream failed for user=%s %s err=%s", utils.MaskString(username), label, utils.ErrForLog(err))
 		ctx.AbortWithStatus(http.StatusInternalServerError)
 		return
 	}
 	if buffer == nil {
-		utils.WarnLog("Multiplex: buffer returned is NIL for %s (user=%s)", label, username)
+		utils.WarnLog("Multiplex: buffer returned is NIL for %s (user=%s)", label, utils.MaskString(username))
 	}
 
 	// Get the data channel and termination signal for this client
@@ -904,12 +876,12 @@ func (c *Config) multiplexedStream(ctx *gin.Context, targetURL *url.URL) {
 			}
 		case <-time.After(upstreamReadyTimeout):
 			utils.WarnLog("Multiplex: upstream did not respond within %s for %s (user=%s)",
-				upstreamReadyTimeout, label, username)
+				upstreamReadyTimeout, label, utils.MaskString(username))
 			c.sessionManager.RemoveClient(streamID, username, clientKey)
 			ctx.AbortWithStatus(http.StatusGatewayTimeout)
 			return
 		case <-clientGone:
-			utils.DebugLog("Multiplex: client %s left before %s started", username, label)
+			utils.DebugLog("Multiplex: client %s left before %s started", utils.MaskString(username), label)
 			c.sessionManager.RemoveClient(streamID, username, clientKey)
 			return
 		}
@@ -919,18 +891,18 @@ func (c *Config) multiplexedStream(ctx *gin.Context, targetURL *url.URL) {
 	setNoBufferingHeaders(ctx, contentTypeForPath(targetURL.Path))
 
 	// Stream data to the client
-	utils.DebugLog("Starting multiplexed stream for user %s (%s)", username, label)
+	utils.DebugLog("Starting multiplexed stream for user %s (%s)", utils.MaskString(username), label)
 
 	ctx.Stream(func(w io.Writer) bool {
 		select {
 		case data, ok := <-dataChan:
 			if !ok {
-				utils.DebugLog("Stream channel closed for user %s (%s)", username, label)
+				utils.DebugLog("Stream channel closed for user %s (%s)", utils.MaskString(username), label)
 				return false
 			}
 			if _, err := w.Write(data); err != nil {
 				// Client disconnected
-				utils.DebugLog("Client write error for user %s (%s): %v", username, label, err)
+				utils.DebugLog("Client write error for user %s (%s): %v", utils.MaskString(username), label, err)
 				return false
 			}
 			// Force immediate delivery to client to avoid periodic buffering
@@ -940,17 +912,17 @@ func (c *Config) multiplexedStream(ctx *gin.Context, targetURL *url.URL) {
 			return true
 		case <-doneChan:
 			// Pump dropped this client (slow viewer) or the stream stopped
-			utils.DebugLog("Stream done signal for user %s (%s)", username, label)
+			utils.DebugLog("Stream done signal for user %s (%s)", utils.MaskString(username), label)
 			return false
 		case <-clientGone:
 			// Client closed the connection while we were waiting for data
-			utils.DebugLog("Client disconnected (idle) for user %s (%s)", username, label)
+			utils.DebugLog("Client disconnected (idle) for user %s (%s)", utils.MaskString(username), label)
 			return false
 		}
 	})
 
 	// Clean up after streaming is done
-	utils.DebugLog("Stream ended for user %s (%s)", username, label)
+	utils.DebugLog("Stream ended for user %s (%s)", utils.MaskString(username), label)
 	c.sessionManager.RemoveClient(streamID, username, clientKey)
 }
 
@@ -1116,7 +1088,7 @@ func (c *Config) refreshAPIChannelIndex() {
 	// keep getting) the last good catalogue.
 	e, stale, err := fetchCatalogEntry(c.catalogKey("get_live_streams", ""), true, c.catalogFetcher("get_live_streams", nil))
 	if err != nil || stale {
-		utils.WarnLog("stream_names refresh: get_live_streams failed: %v", err)
+		utils.WarnLog("stream_names refresh: get_live_streams failed: %s", utils.ErrForLog(err))
 		return
 	}
 	if n := c.harvestChannelNames(xtreamapi.ProcessResponse(e.data)); n > 0 {
