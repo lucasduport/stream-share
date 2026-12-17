@@ -245,7 +245,7 @@ func forceProbeTechInfo(streamID string, prober func() (*StreamTechInfo, error))
 func runProbe(streamID string, prober func() (*StreamTechInfo, error)) {
 	info, err := prober()
 	if err != nil {
-		utils.DebugLog("Stream tech probe: failed for %s: %v", streamID, err)
+		utils.DebugLog("Stream tech probe: failed for %s: %s", streamID, utils.ErrForLog(err))
 		cacheTechInfo(streamID, &StreamTechInfo{Error: err.Error()}, techProbeFailureTTL)
 		return
 	}

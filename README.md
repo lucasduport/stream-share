@@ -84,7 +84,7 @@ http://iptvexample.net:1234/12/test/1
 ```m3u
 #EXTM3U
 #EXTINF:-1 tvg-ID="examplechanel1.com" tvg-name="chanel1" tvg-logo="http://ch.xyz/logo1.png" group-title="USA HD",CHANEL1-HD
-http://yourstreamshare.com:8080/12/test/1?username=test&password=passwordtest
+http://yourstreamshare.com:8080/12/test/1?username=your_username&password=your_password
 ```
 
 **Quick Start Example:**
@@ -92,11 +92,13 @@ http://yourstreamshare.com:8080/12/test/1?username=test&password=passwordtest
 streamshare --m3u-url http://provider.com/get.php?username=user&password=pass&type=m3u_plus&output=m3u8 \
        --port 8080 \
        --hostname streamshare.example.com \
-       --auth-user test \
-       --auth-password passwordtest
+       --auth-user your_username \
+       --auth-password your_password
 ```
 Access your playlist at:  
-`http://streamshare.example.com:8080/iptv.m3u?username=test&password=passwordtest`
+`http://streamshare.example.com:8080/iptv.m3u?username=your_username&password=your_password`
+
+**Authentication is fail-closed:** `--auth-user`/`--auth-password` (or `AUTH_USER`/`AUTH_PASSWORD`) have **no defaults**. When LDAP is disabled, startup refuses to run with missing or empty credentials, and rejects the old `usertest`/`passwordtest` pair — set unique values, or enable LDAP (`LDAP_ENABLED=true`).
 
 ### M3U Deduplication
 
@@ -312,6 +314,8 @@ Everything above is machine-readable JSON (`{success, data, error}`) and is enou
 - **Overview stats**: `/api/internal/stats` for counts and leaderboards to show on a summary page.
 - **Subscription**: `/api/internal/provider` for how long the upstream subscription still has to run and how much of its connection allowance is in use.
 - **Multi-instance**: this API has no built-in concept of "instance" or "tenant" — each deployment is independent, with its own database and API key. Call `/api/internal/instance` on each one to fetch a stable display name (set via `INSTANCE_NAME`, see below) and combine results client-side by polling each instance's base URL with its own API key.
+
+**Cross-origin access (CORS)**: a browser dashboard hosted on another origin can only call this API if you explicitly allowlist that exact origin via `CORS_ALLOWED_ORIGINS` (comma-separated, e.g. `https://dashboard.example.com` — scheme + host + port, no path). The default is empty: **no cross-origin browser access at all**. Non-browser IPTV players and server-to-server calls send no `Origin` header and are unaffected either way.
 
 #### Viewer identity and IP aliases
 
@@ -596,9 +600,9 @@ The built-in messages are deliberately generic. To write your own — pointing u
 ```yaml
 # docker-compose.yml
 environment:
-  ERROR_SLATE_MESSAGES_FILE: "/root/error-messages.json"
+  ERROR_SLATE_MESSAGES_FILE: "/home/appuser/error-messages.json"
 volumes:
-  - ss_config:/root     # error-messages.json lives here
+  - ss_config:/home/appuser  # error-messages.json lives here
 ```
 
 The file is a single object mapping an error key to the text for that error:
@@ -635,6 +639,27 @@ Notes:
 - A missing or malformed file logs a warning and falls back to the built-in messages. Bad JSON never stops streams from being served.
 - Text is sanitised before rendering, so characters that are meaningful to ffmpeg (`:`, quotes, `\`, `%`) are dropped from the picture. Keep messages plain.
 - Long messages wrap to two lines and are then truncated — aim for something short enough to read at a glance from the sofa.
+
+---
+
+## Upgrading: non-root image & volume migration
+
+Recent images run as a non-root user (`appuser`, UID/GID 1000) instead of root. The `ss_config` volume target moved from `/root` to `/home/appuser` (the non-root home where `.stream-share.*` config and `error-messages.json` are read from). The `ss_cache` volume target (`/cache`) is unchanged.
+
+**Fresh installs** need no action: the image creates `/home/appuser` and `/cache` owned by `appuser`, and Docker initialises empty named volumes from the image's ownership automatically.
+
+**Existing installations** with root-owned volumes need a one-time ownership fix. Stop the stack, then run a temporary root container to chown the volume content to UID/GID 1000:
+
+```sh
+docker compose down
+# One-time: fix ownership on the existing config volume (adjust volume name if customised)
+docker run --rm -v <project>_ss_config:/vol alpine:3.25 chown -R 1000:1000 /vol
+# Same for the cache volume if it was previously written by the root-based image
+docker run --rm -v <project>_ss_cache:/vol alpine:3.25 chown -R 1000:1000 /vol
+docker compose up -d
+```
+
+Replace `<project>` with your Compose project name (default: the directory name). Only chown the volumes you actually use — do not run the app as root or blindly chown production volumes you have not identified.
 
 ---
 
@@ -714,6 +739,16 @@ See [`examples/vpn-watchdog/`](examples/vpn-watchdog/) for a ready-to-adapt scri
 
 PostgreSQL is required for state persistence. Configure with:
 - `DB_HOST`, `DB_PORT`, `DB_NAME`, `DB_USER`, `DB_PASSWORD`
+
+`DB_PASSWORD` has **no default**: set it in the environment or in a `.env` file next to `docker-compose.yml` — the compose file fails fast with a clear error while it is unset, and feeds the same value to PostgreSQL's `POSTGRES_PASSWORD`. If you previously relied on the old hardcoded default, pick a strong password now; on an *existing* database volume, changing `POSTGRES_PASSWORD` does not re-key the already-initialized role, so either keep using the old value as `DB_PASSWORD` or run `ALTER USER iptvproxy WITH PASSWORD '...';` once inside the database.
+
+---
+
+## Edge Hardening (Cloudflare & HTTPS)
+
+- **Restrict the origin to the edge's IPs.** Only Cloudflare should be able to reach your server: firewall the origin port to [Cloudflare's IP ranges](https://www.cloudflare.com/ips/) (or your proxy's addresses) so clients cannot bypass the edge and hit the origin directly.
+- **Rate-limit at the edge, carefully.** Rate-limit login/API paths, but exclude — or generously threshold — the stream paths (`/live/`, `/movie/`, `/series/`, player API): IPTV players hold long-lived connections and re-request segments constantly, so aggressive limits (and bot-fight modes, which flag non-browser clients) break legitimate playback. Verify against your player base before enabling.
+- **Enable HSTS gradually.** Once HTTPS works end-to-end, enable HSTS at the edge (Cloudflare: *SSL/TLS → Edge Certificates → HSTS*) starting with a short `max-age` (e.g. 300). Raise it over days or weeks (86400, then 31536000), add `includeSubDomains` only when every subdomain is HTTPS-ready, and treat preload submission as the last step: HSTS is effectively irreversible for the whole `max-age`, and a mistake locks users out.
 
 ---
 

@@ -333,7 +333,7 @@ func (c *Config) fetchToFile(ctx context.Context, dl *vodDownload, upstream, des
 		resp, doErr := vodCacheClient.Do(req)
 		if doErr != nil {
 			cancelAttempt()
-			utils.WarnLog("Cache: upstream error (attempt %d): %v", attempt, doErr)
+			utils.WarnLog("Cache: upstream error (attempt %d): %s", attempt, utils.ErrForLog(doErr))
 			attempt++
 			retrying = true
 			continue
@@ -614,7 +614,7 @@ func (c *Config) fetchTailPiece(ctx context.Context, dl *vodDownload, f *os.File
 		return false
 	}
 	if err != nil {
-		utils.WarnLog("Cache: fetching the end of the file (bytes %d-%d) failed: %v", w.start, w.end-1, err)
+		utils.WarnLog("Cache: fetching the end of the file (bytes %d-%d) failed: %s", w.start, w.end-1, utils.ErrForLog(err))
 		dl.windowFailed(errors.Is(err, errRangeIgnored))
 		return true
 	}
@@ -657,7 +657,7 @@ func (c *Config) fetchWindows(ctx context.Context, dl *vodDownload, f *os.File, 
 			return
 		}
 		if err != nil {
-			utils.WarnLog("Cache: out-of-order fetch of bytes %d-%d failed: %v", w.start, w.end-1, err)
+			utils.WarnLog("Cache: out-of-order fetch of bytes %d-%d failed: %s", w.start, w.end-1, utils.ErrForLog(err))
 			dl.windowFailed(errors.Is(err, errRangeIgnored))
 			continue
 		}

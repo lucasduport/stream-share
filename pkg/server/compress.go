@@ -63,8 +63,12 @@ var gzipBuilds sync.Map
 // written in the background the first time the file is served after it
 // changed, and the plain file is served until it is ready; it carries the
 // source's mtime, which is how a sibling of an older version is recognised.
-// Range requests always get the plain file.
+// Range requests always get the plain file; requests asking for more than
+// maxServeRanges ranges are rejected up front (see range_guard.go).
 func serveFileCompressed(ctx *gin.Context, p, contentType string) {
+	if rejectExcessiveRanges(ctx) {
+		return
+	}
 	ctx.Header("Vary", "Accept-Encoding")
 	r := ctx.Request
 	if acceptsGzip(r) && r.Header.Get("Range") == "" && (r.Method == http.MethodGet || r.Method == http.MethodHead) {

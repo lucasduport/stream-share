@@ -33,6 +33,7 @@ import (
 	"github.com/lucasduport/stream-share/pkg/provider"
 	"github.com/lucasduport/stream-share/pkg/session"
 	"github.com/lucasduport/stream-share/pkg/types"
+	"github.com/lucasduport/stream-share/pkg/utils"
 )
 
 // liveProvider serves a live catalogue and endless live streams, counting how
@@ -478,5 +479,29 @@ func TestShareInternalAPI(t *testing.T) {
 	code, out = do(http.MethodDelete, "/shares/"+token+"?username=lucas", "")
 	if code != http.StatusOK || out["data"].(map[string]interface{})["state"] != types.ShareRevoked {
 		t.Fatalf("revoke by creator: %d %v", code, out)
+	}
+}
+
+// Share tokens come from the canonical 128-bit generator: 22 base64url
+// characters, unique, and never shaped like a legacy short temporary link
+// (the format the startup revocation targets), so live shares are preserved.
+func TestNewShareTokenShape(t *testing.T) {
+	c := &Config{shares: newShareStore()}
+	seen := make(map[string]bool, 200)
+	for i := 0; i < 200; i++ {
+		tok, err := c.newShareToken()
+		if err != nil {
+			t.Fatalf("newShareToken: %v", err)
+		}
+		if len(tok) != 22 {
+			t.Fatalf("token length = %d, want 22: %q", len(tok), tok)
+		}
+		if utils.IsLegacyShortToken(tok) {
+			t.Fatalf("share token %q must not look like a legacy short link", tok)
+		}
+		if seen[tok] {
+			t.Fatalf("duplicate share token %q", tok)
+		}
+		seen[tok] = true
 	}
 }

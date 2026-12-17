@@ -86,7 +86,7 @@ func (c *Config) searchXtreamVOD(query string) ([]types.VODResult, error) {
 		}())
 		results = append(results, movies...)
 	} else if err != nil {
-		utils.WarnLog("VOD search: movie API search error: %v", err)
+		utils.WarnLog("VOD search: movie API search error: %s", utils.ErrForLog(err))
 	}
 	// Series via API
 	if seriesResults, err := c.searchXtreamSeries(query); err == nil && len(seriesResults) > 0 {
@@ -98,7 +98,7 @@ func (c *Config) searchXtreamVOD(query string) ([]types.VODResult, error) {
 		}())
 		results = append(results, seriesResults...)
 	} else if err != nil {
-		utils.WarnLog("VOD search: series API search error: %v", err)
+		utils.WarnLog("VOD search: series API search error: %s", utils.ErrForLog(err))
 	}
 
 	// Deduplicate by (StreamType, StreamID), keep the richer entry
@@ -139,7 +139,7 @@ func (c *Config) searchXtreamMovies(query string) ([]types.VODResult, error) {
 
 	resp, err := c.getCachedVODCatalog()
 	if err != nil {
-		utils.WarnLog("Movies search: get_vod_streams failed: %v", err)
+		utils.WarnLog("Movies search: get_vod_streams failed: %s", utils.ErrForLog(err))
 		return nil, err
 	}
 	// Search what players are offered: the catalogue filter applies here too.
@@ -364,7 +364,7 @@ func (c *Config) shareGetPHPAsVODM3U(rawURL, path string) {
 	tmp := dest + ".link"
 	_ = os.Remove(tmp)
 	if err := os.Link(path, tmp); err != nil {
-		utils.DebugLog("VOD M3U: cannot share the get.php playlist (%v); it refreshes on its own", err)
+		utils.DebugLog("VOD M3U: cannot share the get.php playlist (%s); it refreshes on its own", utils.ErrForLog(err))
 		return
 	}
 	if err := os.Rename(tmp, dest); err != nil {
@@ -425,7 +425,7 @@ func (c *Config) startVODM3URefresh() *vodM3UFetch {
 		vodM3ULastErr = f.err
 		if f.err != nil {
 			vodM3UFailedAt = time.Now()
-			utils.WarnLog("VOD M3U download failed (next attempt in %v): %v", vodM3UFailBackoff, f.err)
+			utils.WarnLog("VOD M3U download failed (next attempt in %v): %s", vodM3UFailBackoff, utils.ErrForLog(f.err))
 		} else {
 			warmStreamIndex(vodM3UCachePath())
 		}
@@ -586,13 +586,13 @@ func (c *Config) searchXtreamSeries(query string) ([]types.VODResult, error) {
 	utils.DebugLog("Series search: using resilient Xtream client (baseURL=%s, user=%s)", c.XtreamBaseURL, utils.MaskString(c.XtreamUser.String()))
 	cli, err := xtreamapi.New(c.XtreamUser.String(), c.XtreamPassword.String(), c.XtreamBaseURL, utils.GetIPTVUserAgent())
 	if err != nil {
-		utils.WarnLog("Series search: failed to create resilient client: %v", err)
+		utils.WarnLog("Series search: failed to create resilient client: %s", utils.ErrForLog(err))
 		return nil, err
 	}
 
 	resp, err := c.getCachedSeriesCatalog()
 	if err != nil {
-		utils.WarnLog("Series search: get_series failed: %v", err)
+		utils.WarnLog("Series search: get_series failed: %s", utils.ErrForLog(err))
 		return nil, err
 	}
 	// Search what players are offered: the catalogue filter applies here too.
@@ -668,7 +668,7 @@ func (c *Config) searchXtreamSeries(query string) ([]types.VODResult, error) {
 			utils.DebugLog("Series search: fetching series info for '%s' (series_id=%s)", match.name, match.id)
 			infoResp, httpcode, contentType, err := cli.Action(c.ProxyConfig, "get_series_info", url.Values{"series_id": {match.id}})
 			if err != nil {
-				utils.WarnLog("Series search: get_series_info failed for id=%s: %v (HTTP %d, CT=%s)", match.id, err, httpcode, contentType)
+				utils.WarnLog("Series search: get_series_info failed for id=%s: %s (HTTP %d, CT=%s)", match.id, utils.ErrForLog(err), httpcode, contentType)
 				return
 			}
 			im, ok := infoResp.(map[string]interface{})

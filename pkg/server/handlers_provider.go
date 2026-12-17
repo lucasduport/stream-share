@@ -114,7 +114,7 @@ func (c *Config) providerAccount(force bool) providerInfoSnapshot {
 	st.mu.Lock()
 	if err != nil {
 		st.lastErr = err.Error()
-		utils.WarnLog("Provider info: refresh failed: %v", err)
+		utils.WarnLog("Provider info: refresh failed: %s", utils.ErrForLog(err))
 	} else {
 		st.info, st.lastErr = info, ""
 		utils.DebugLog("Provider info: refreshed (status=%q, connections=%d/%d)",
