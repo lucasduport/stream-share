@@ -528,11 +528,11 @@ func (c *Config) Serve() error {
 	}
 
 	// Add temporary link download route
-	router.GET("/download/:token", c.handleTemporaryLink)
+	router.GET("/download/:token", c.failLimit("token", false), c.handleTemporaryLink)
 
 	// Live share links: the token is the credential (see live_shares.go).
-	router.GET("/share/:token", c.handleSharePlaylist)
-	router.GET("/share/:token/live.ts", c.handleShareStream)
+	router.GET("/share/:token", c.failLimit("token", false), c.handleSharePlaylist)
+	router.GET("/share/:token/live.ts", c.failLimit("token", false), c.handleShareStream)
 
 	// Container readiness endpoint for the Docker HEALTHCHECK. Reports whether
 	// THIS service has finished starting (see the ready flag set below), never
@@ -678,9 +678,11 @@ func (c *Config) handleTemporaryLink(ctx *gin.Context) {
 	tempLink, err := c.sessionManager.GetTemporaryLink(token)
 	if err != nil {
 		utils.DebugLog("Temporary link not found: %v", err)
+		markAuthResult(ctx, false)
 		ctx.AbortWithStatus(http.StatusNotFound)
 		return
 	}
+	markAuthResult(ctx, true) // validated; later cache/upstream outcomes are not guesses
 
 	// Normalize the stream ID and classify its type once for both the view
 	// registration and the cache lookup below.

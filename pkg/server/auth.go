@@ -71,12 +71,14 @@ func (c *Config) apiKeyAuth() gin.HandlerFunc {
 
 		if subtle.ConstantTimeCompare([]byte(key), []byte(internalAPIKey)) != 1 {
 			utils.DebugLog("API authentication failed - invalid key: %s", utils.MaskString(key))
+			markAuthResult(ctx, false)
 			ctx.AbortWithStatusJSON(401, types.APIResponse{
 				Success: false,
 				Error:   "Invalid API key",
 			})
 			return
 		}
+		markAuthResult(ctx, true)
 		utils.DebugLog("API authentication successful for endpoint: %s", c.redactRequestURI(ctx.Request.URL, ctx.FullPath()))
 		ctx.Next()
 	}

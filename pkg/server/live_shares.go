@@ -417,23 +417,30 @@ func (c *Config) startLiveShareSweeper(stop <-chan struct{}) {
 func (c *Config) shareFromRequest(ctx *gin.Context) (*types.LiveShare, bool) {
 	ctx.Header("Cache-Control", "no-store")
 	if c.shares == nil {
+		markAuthResult(ctx, false)
 		ctx.String(http.StatusNotFound, "Unknown share link.\n")
 		return nil, false
 	}
 	token := strings.TrimSuffix(ctx.Param("token"), ".m3u")
 	sh, ok := c.shares.get(token)
 	if !ok {
+		markAuthResult(ctx, false)
 		ctx.String(http.StatusNotFound, "Unknown share link.\n")
 		return nil, false
 	}
 	switch sh.State(time.Now()) {
 	case types.ShareRevoked:
+		markAuthResult(ctx, false)
 		ctx.String(http.StatusGone, "This share link was revoked.\n")
 		return nil, false
 	case types.ShareEnded:
+		markAuthResult(ctx, false)
 		ctx.String(http.StatusGone, "This share link has ended.\n")
 		return nil, false
 	}
+	// Active or scheduled: the token validated. Recorded here, after the
+	// state checks, so later downstream/upstream 404/410 are ignored.
+	markAuthResult(ctx, true)
 	return sh, true
 }
 
